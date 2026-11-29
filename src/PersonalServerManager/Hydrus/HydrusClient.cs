@@ -87,7 +87,7 @@ public sealed class HydrusClient : IHydrusClient, IDisposable
         SearchFilesAsync(instance, tags, limit, sort, true, cancellationToken);
 
     public async Task<IReadOnlyList<HydrusFile>> SearchFeedAsync(HydrusInstance instance, string query, FeedMedia media,
-        FeedOrder order, int offset, int limit, CancellationToken cancellationToken = default)
+        FeedOrder order, int offset, int limit, CancellationToken cancellationToken = default, ulong randomSeed = 0)
     {
         ArgumentNullException.ThrowIfNull(query);
         if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
@@ -120,7 +120,7 @@ public sealed class HydrusClient : IHydrusClient, IDisposable
                 if (ids.Length != Math.Min(count, search.RootElement.GetProperty("file_ids").GetArrayLength()))
                     throw new InvalidDataException("Hydrus returned duplicate file IDs.");
                 if (offset >= ids.Length && ids.Length < count) return [];
-                if (order == FeedOrder.Random) ids = ids.OrderBy(ShuffleFeedId).ToArray();
+                if (order == FeedOrder.Random) ids = ids.OrderBy(id => ShuffleFeedId(id, randomSeed)).ToArray();
                 var files = new List<HydrusFile>();
                 var candidates = media == FeedMedia.All ? ids.Skip(offset).Take(limit) : ids.AsEnumerable();
                 foreach (var batch in candidates.Chunk(100))
@@ -155,11 +155,12 @@ public sealed class HydrusClient : IHydrusClient, IDisposable
         }
     }
 
-    private static ulong ShuffleFeedId(long id)
+    private static ulong ShuffleFeedId(long id, ulong randomSeed)
     {
         unchecked
         {
-            var value = (ulong)id + 0x9E3779B97F4A7C15UL;
+            var value = (ulong)id ^ randomSeed;
+            value += 0x9E3779B97F4A7C15UL;
             value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9UL;
             value = (value ^ (value >> 27)) * 0x94D049BB133111EBUL;
             return value ^ (value >> 31);

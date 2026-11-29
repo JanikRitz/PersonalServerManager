@@ -486,11 +486,11 @@ public sealed class FeedServiceTests
         public Func<SwarmUIInstance, FeedSource, FeedOrder, int, int, CancellationToken, Task<IReadOnlyList<SwarmUIFile>>> Swarm { get; set; } =
             (instance, source, order, offset, limit, token) => Task.FromResult<IReadOnlyList<SwarmUIFile>>([]);
 
-        public Task<IReadOnlyList<StashSearchResult>> SearchFeedAsync(StashInstance instance, StashSearchKind kind, FeedSource source, FeedOrder order, int offset, int limit, CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<StashSearchResult>> SearchFeedAsync(StashInstance instance, StashSearchKind kind, FeedSource source, FeedOrder order, int offset, int limit, CancellationToken cancellationToken = default, ulong randomSeed = 0)
         { Calls.Enqueue($"Stash:{kind}:{offset}:{limit}"); return Stash(instance, kind, source, order, offset, limit, cancellationToken); }
-        public Task<IReadOnlyList<HydrusFile>> SearchFeedAsync(HydrusInstance instance, string query, FeedMedia media, FeedOrder order, int offset, int limit, CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<HydrusFile>> SearchFeedAsync(HydrusInstance instance, string query, FeedMedia media, FeedOrder order, int offset, int limit, CancellationToken cancellationToken = default, ulong randomSeed = 0)
         { Calls.Enqueue($"Hydrus:{offset}:{limit}"); return Hydrus(instance, query, media, order, offset, limit, cancellationToken); }
-        public Task<IReadOnlyList<SwarmUIFile>> SearchFeedAsync(SwarmUIInstance instance, FeedSource source, FeedOrder order, int offset, int limit, CancellationToken cancellationToken = default) => Swarm(instance, source, order, offset, limit, cancellationToken);
+        public Task<IReadOnlyList<SwarmUIFile>> SearchFeedAsync(SwarmUIInstance instance, FeedSource source, FeedOrder order, int offset, int limit, CancellationToken cancellationToken = default, ulong randomSeed = 0) => Swarm(instance, source, order, offset, limit, cancellationToken);
         public Task<IReadOnlyList<StashSearchResult>> SearchAsync(StashInstance instance, StashSearchKind kind, string query, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<StashObservation> ObserveAsync(StashInstance instance, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<HydrusObservation> ObserveAsync(HydrusInstance instance, CancellationToken cancellationToken = default) => throw new NotSupportedException();

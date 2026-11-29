@@ -38,6 +38,13 @@
             {
                 <span class="counter-pill" role="status">@(_index + 1) / @_items.Count@(_hasMore ? "+" : "")</span>
             }
+            @if (ActiveFeed?.Order == FeedOrder.Random)
+            {
+                <button class="glass-btn" type="button" aria-label="Shuffle feed" title="Shuffle (R)" disabled="@_loading" @onclick="ShuffleAsync">
+                    <span aria-hidden="true">🔀</span>
+                    <span class="manage-label">Shuffle</span>
+                </button>
+            }
             <a class="glass-btn manage-btn" href="/feeds/manage" aria-label="Manage feeds" title="Manage feeds">
                 <MudIcon Icon="@Icons.Material.Outlined.Tune" Size="Size.Small" />
                 <span class="manage-label">Manage</span>
@@ -279,6 +286,7 @@
     private DotNetObjectReference<Feeds>? _gestureTarget;
 
     private string ActiveName => _feeds.FirstOrDefault(feed => feed.Id == _activeId)?.Name ?? "Feed";
+    private FeedDefinition? ActiveFeed => _feeds.FirstOrDefault(feed => feed.Id == _activeId);
 
     protected override async Task OnInitializedAsync()
     {
@@ -416,6 +424,12 @@
         }
     }
 
+    private async Task ShuffleAsync()
+    {
+        if (ActiveFeed is { Order: FeedOrder.Random } feed)
+            await OpenFeedAsync(feed);
+    }
+
     private async Task LoadNextAsync()
     {
         if (_loading || !_hasMore || _session is null) return;
@@ -537,6 +551,7 @@
         else if (args.Key is "ArrowDown" or "ArrowRight") await NextAsync();
         else if (args.Key == " " && _items.Count > 0) await TogglePlaybackAsync();
         else if (args.Key is "m" or "M" && _items.Count > 0) await ToggleMuteAsync();
+        else if (args.Key is "r" or "R" && ActiveFeed?.Order == FeedOrder.Random) await ShuffleAsync();
     }
 
     [JSInvokable]

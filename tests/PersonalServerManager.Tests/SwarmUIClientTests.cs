@@ -41,6 +41,11 @@ public sealed class SwarmUIClientTests
         Assert.Equal(all.Select(file => file.Path), first.Concat(second).Select(file => file.Path));
         Assert.Equal(2, all.Select(file => file.Path).Distinct().Count());
         Assert.All(all, file => Assert.True(SwarmUIPaths.IsServable(instance, file.Path)));
+        if (order == FeedOrder.Random)
+        {
+            var reshuffled = await client.SearchFeedAsync(instance, source, order, 0, 10, randomSeed: 123456789UL);
+            Assert.Equal(all.Select(file => file.Path).Order(), reshuffled.Select(file => file.Path).Order());
+        }
     }
 
     [Fact]

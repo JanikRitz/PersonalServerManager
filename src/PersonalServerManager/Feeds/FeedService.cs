@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using PersonalServerManager.Hydrus;
 using PersonalServerManager.Search;
 using PersonalServerManager.Stash;
@@ -30,7 +31,8 @@ public sealed class FeedService(
     public FeedSession Start(FeedDefinition feed)
     {
         ArgumentNullException.ThrowIfNull(feed);
-        return new FeedSession(feed, stashStore, stashClient, hydrusStore, hydrusClient, swarmStore, swarmClient);
+        var randomSeed = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(sizeof(ulong)), 0);
+        return new FeedSession(feed, randomSeed, stashStore, stashClient, hydrusStore, hydrusClient, swarmStore, swarmClient);
     }
 }
 
@@ -45,10 +47,10 @@ public sealed class FeedSession
     private readonly List<string> pendingErrors = [];
     private int nextSource;
 
-    internal FeedSession(FeedDefinition feed, IStashInstanceStore stashStore, IStashGraphQlClient stashClient,
+    internal FeedSession(FeedDefinition feed, ulong randomSeed, IStashInstanceStore stashStore, IStashGraphQlClient stashClient,
         IHydrusInstanceStore hydrusStore, IHydrusClient hydrusClient, ISwarmUIInstanceStore swarmStore, ISwarmUIClient swarmClient)
     {
-        sources = feed.Sources.Select(source => new SourceState(source, feed.Order, stashStore, stashClient,
+        sources = feed.Sources.Select(source => new SourceState(source, feed.Order, randomSeed, stashStore, stashClient,
             hydrusStore, hydrusClient, swarmStore, swarmClient)).ToList();
     }
 
@@ -113,6 +115,7 @@ public sealed class FeedSession
     {
         private readonly FeedSource source;
         private readonly FeedOrder order;
+        private readonly ulong randomSeed;
         private readonly IStashInstanceStore stashStore;
         private readonly IStashGraphQlClient stashClient;
         private readonly IHydrusInstanceStore hydrusStore;
@@ -156,11 +159,12 @@ public sealed class FeedSession
         private static bool MatchesArgument(ArgumentException exception, string message, string parameter) =>
             exception.Message == new ArgumentException(message, parameter).Message;
 
-        public SourceState(FeedSource source, FeedOrder order, IStashInstanceStore stashStore, IStashGraphQlClient stashClient,
+        public SourceState(FeedSource source, FeedOrder order, ulong randomSeed, IStashInstanceStore stashStore, IStashGraphQlClient stashClient,
             IHydrusInstanceStore hydrusStore, IHydrusClient hydrusClient, ISwarmUIInstanceStore swarmStore, ISwarmUIClient swarmClient)
         {
             this.source = source;
             this.order = order;
+            this.randomSeed = randomSeed;
             this.stashStore = stashStore;
             this.stashClient = stashClient;
             this.hydrusStore = hydrusStore;
@@ -221,7 +225,7 @@ public sealed class FeedSession
                     instanceName = hydrus.Name;
                     streams.Add(new StreamState(async (offset, limit, cancellationToken) =>
                     {
-                        var files = await hydrusClient.SearchFeedAsync(hydrus, source.HydrusQuery, source.Media, order, offset, limit, cancellationToken);
+                        var files = await hydrusClient.SearchFeedAsync(hydrus, source.HydrusQuery, source.Media, order, offset, limit, cancellationToken, randomSeed);
                         return (files.Count, files.Select(file => MapHydrus(hydrus, file)).OfType<FeedItem>().ToArray());
                     }));
                     break;
@@ -231,7 +235,7 @@ public sealed class FeedSession
                     instanceName = swarm.Name;
                     streams.Add(new StreamState(async (offset, limit, cancellationToken) =>
                     {
-                        var files = await swarmClient.SearchFeedAsync(swarm, source, order, offset, limit, cancellationToken);
+                        var files = await swarmClient.SearchFeedAsync(swarm, source, order, offset, limit, cancellationToken, randomSeed);
                         return (files.Count, files.Select(file => MapSwarm(swarm, file)).OfType<FeedItem>().ToArray());
                     }));
                     break;
@@ -244,7 +248,7 @@ public sealed class FeedSession
         {
             var requestSource = !source.HasExplicitStashTypes && kind == StashSearchKind.Images && source.Media == FeedMedia.Videos
                 ? source with { Media = FeedMedia.All } : source;
-            var files = await stashClient.SearchFeedAsync(instance, kind, requestSource, order, offset, limit, token);
+            var files = await stashClient.SearchFeedAsync(instance, kind, requestSource, order, offset, limit, token, randomSeed);
             var mapped = files.Select(file => MapStash(instance, kind, source, file)).OfType<FeedItem>();
             if (!source.HasExplicitStashTypes && source.Media != FeedMedia.All)
                 mapped = mapped.Where(item => item.IsVideo == (source.Media == FeedMedia.Videos));

@@ -12,6 +12,13 @@ namespace PersonalServerManager.Stash;
 public sealed class StashGraphQlClient(HttpClient httpClient) : IStashGraphQlClient
 {
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(8);
+    private static uint CreateStashRandomSeed(Guid instanceId, ulong randomSeed)
+    {
+        var input = new byte[24];
+        instanceId.ToByteArray().CopyTo(input, 0);
+        BitConverter.TryWriteBytes(input.AsSpan(16), randomSeed);
+        return BitConverter.ToUInt32(SHA256.HashData(input), 0);
+    }
     private static readonly JsonSerializerOptions JobInputJsonOptions = new()
     {
         PropertyNamingPolicy = new JobInputNamingPolicy(),
@@ -132,7 +139,7 @@ public sealed class StashGraphQlClient(HttpClient httpClient) : IStashGraphQlCli
 
     public async Task<IReadOnlyList<StashSearchResult>> SearchFeedAsync(
         StashInstance instance, StashSearchKind kind, FeedSource source, FeedOrder order,
-        int offset, int limit, CancellationToken cancellationToken = default)
+        int offset, int limit, CancellationToken cancellationToken = default, ulong randomSeed = 0)
     {
         ArgumentNullException.ThrowIfNull(instance);
         ArgumentNullException.ThrowIfNull(source);
@@ -143,7 +150,7 @@ public sealed class StashGraphQlClient(HttpClient httpClient) : IStashGraphQlCli
         {
             FeedOrder.Newest => ("created_at", "DESC"),
             FeedOrder.Oldest => ("created_at", "ASC"),
-            FeedOrder.Random => ($"random_{BitConverter.ToUInt32(SHA256.HashData(instance.Id.ToByteArray()), 0).ToString(CultureInfo.InvariantCulture)}", "ASC"),
+            FeedOrder.Random => ($"random_{CreateStashRandomSeed(instance.Id, randomSeed).ToString(CultureInfo.InvariantCulture)}", "ASC"),
             _ => throw new ArgumentOutOfRangeException(nameof(order))
         };
         if (source.Media is not (FeedMedia.All or FeedMedia.Images or FeedMedia.Videos)) throw new ArgumentOutOfRangeException(nameof(source));

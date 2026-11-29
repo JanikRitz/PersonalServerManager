@@ -163,6 +163,8 @@ public sealed class HydrusClientTests
         Assert.Equal(pageSize, first.Count);
         Assert.Equal(pageSize, second.Count);
         Assert.Equal(expected, actual.Order());
+        var reshuffled = await secondClient.SearchFeedAsync(Instance(), "tag", media, FeedOrder.Random, 0, expected.Length, randomSeed: 123456789UL);
+        Assert.Equal(expected, reshuffled.Select(file => file.Id).Order());
         Assert.Equal(actual.Length, actual.Distinct().Count());
         Assert.False(actual.SequenceEqual(expected));
         Assert.Equal(first.Select(file => file.Id), repeated.Select(file => file.Id));

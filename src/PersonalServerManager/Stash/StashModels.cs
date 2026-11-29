@@ -77,7 +77,8 @@ public interface IStashGraphQlClient
         Feeds.FeedOrder order,
         int offset,
         int limit,
-        CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        CancellationToken cancellationToken = default,
+        ulong randomSeed = 0) => throw new NotSupportedException();
 
     Task<string?> GetMarkerSceneIdAsync(
         StashInstance instance,

@@ -115,7 +115,7 @@ public sealed class SwarmUIClient : ISwarmUIClient, IDisposable
     }
 
     public async Task<IReadOnlyList<SwarmUIFile>> SearchFeedAsync(SwarmUIInstance instance, FeedSource source, FeedOrder order,
-        int offset, int limit, CancellationToken cancellationToken = default)
+        int offset, int limit, CancellationToken cancellationToken = default, ulong randomSeed = 0)
     {
         ArgumentNullException.ThrowIfNull(instance);
         ArgumentNullException.ThrowIfNull(source);
@@ -176,7 +176,8 @@ public sealed class SwarmUIClient : ISwarmUIClient, IDisposable
         {
             FeedOrder.Oldest => files.OrderBy(file => file.CreatedAt is null).ThenBy(file => file.CreatedAt),
             FeedOrder.Random => files.OrderBy(file => Convert.ToHexString(SHA256.HashData(
-                Encoding.UTF8.GetBytes(instance.Id.ToString("D") + "/" + file.Path))), StringComparer.Ordinal),
+                Encoding.UTF8.GetBytes(randomSeed.ToString(CultureInfo.InvariantCulture) + "/" +
+                    instance.Id.ToString("D") + "/" + file.Path))), StringComparer.Ordinal),
             _ => files.OrderBy(file => file.CreatedAt is null).ThenByDescending(file => file.CreatedAt)
         };
         return ordered.ThenBy(file => file.Path, StringComparer.Ordinal).Skip(offset).Take(limit).ToArray();

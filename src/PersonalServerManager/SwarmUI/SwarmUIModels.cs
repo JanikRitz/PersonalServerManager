@@ -55,7 +55,7 @@ public interface ISwarmUIClient
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<SwarmUIFile>> SearchFeedAsync(SwarmUIInstance instance, FeedSource source, FeedOrder order, int offset, int limit,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, ulong randomSeed = 0);
 }
 
 public interface ISwarmUIInstanceStore

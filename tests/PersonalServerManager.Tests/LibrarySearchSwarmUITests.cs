@@ -263,7 +263,7 @@ public sealed class LibrarySearchSwarmUITests
         Func<SwarmUIInstance, string, int, LibrarySort, Task<IReadOnlyList<SwarmUIFile>>> search) : ISwarmUIClient
     {
         public Task<IReadOnlyList<SwarmUIFile>> SearchFeedAsync(SwarmUIInstance instance, PersonalServerManager.Feeds.FeedSource source,
-            PersonalServerManager.Feeds.FeedOrder order, int offset, int limit, CancellationToken cancellationToken = default) =>
+            PersonalServerManager.Feeds.FeedOrder order, int offset, int limit, CancellationToken cancellationToken = default, ulong randomSeed = 0) =>
             throw new NotSupportedException();
 
         public Task<IReadOnlyList<SwarmUIFile>> SearchAsync(SwarmUIInstance instance, string query, int limit, LibrarySort sort,
