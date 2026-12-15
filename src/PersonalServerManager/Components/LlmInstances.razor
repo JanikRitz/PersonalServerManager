@@ -1,0 +1,342 @@
+@using System.Security.Cryptography
+@using PersonalServerManager.Llm
+@using PersonalServerManager.Security
+@implements IDisposable
+@inject ILlmConfigurationStore Store
+@inject ManagedLlmService Lifecycle
+@inject LlmApiKeyService Keys
+@inject NavigationManager Navigation
+
+<section class="backend-group llm-instances" aria-labelledby="llm-heading">
+    <div class="section-heading">
+        <h2 id="llm-heading">LLM / AI</h2>
+        <button class="icon-action" type="button" aria-label="Add LLM instance" title="Add LLM instance" disabled="@_busy" @onclick="() => Edit(null)"><MudIcon Icon="@Icons.Material.Filled.Add" /></button>
+    </div>
+    @if (_error is not null) { <p role="alert">@_error</p> }
+    @if (_loading) { <p class="config-note" role="status">Loading LLM instances...</p> }
+    else if (_config.Instances.Count == 0) { <p class="config-note">No LLM instances configured.</p> }
+    <ul class="instance-list" aria-label="LLM instances">
+        @foreach (var instance in _config.Instances)
+        {
+            var ready = _ready.GetValueOrDefault(instance.Id);
+            <li @key="instance.Id">
+                <BackendInstanceRow Name="@instance.Name" Type="@($"{instance.Provider} / {(instance.IsManaged ? "Managed" : "External")}")"
+                    Status="@(ready is true ? "Ready" : ready is false ? "Unavailable" : "Unknown")"
+                    StatusClass="@(ready is true ? "online" : ready is false ? "offline" : "unknown")"
+                    Selected="@Selection.IsSelected("Llm", instance.Id)" OnSelect='() => Selection.Select("Llm", instance.Id)'>
+                    <Actions>
+                        @if (instance.IsManaged)
+                        {
+                            var running = Lifecycle.GetStatus(instance.Id).IsRunning;
+                            <button type="button" disabled="@_busy" aria-label="@($"{(running ? "Stop" : "Start")} LLM {instance.Name}")"
+                                @onclick="() => ToggleAsync(instance)">@((running ? "Stop" : "Start"))</button>
+                        }
+                    </Actions>
+                </BackendInstanceRow>
+            </li>
+        }
+    </ul>
+    <details class="connection-settings" @ontoggle="ForgetKey">
+        <summary>Client connection and API key</summary>
+        <label>OpenAI-compatible base URL<input readonly value="@ClientUrl" /></label>
+        <p class="config-note">Use a configured public model alias and a dedicated inference key. This key cannot manage PSM. Rotating or revoking it invalidates existing clients.</p>
+        <code>Authorization: Bearer &lt;PSM_INFERENCE_KEY&gt;</code>
+        <p class="config-note">Key: @(_config.ApiKeyHash is null ? "Not configured" : "Configured")</p>
+        <button type="button" disabled="@_busy" @onclick="GenerateKeyAsync">Generate / rotate key</button>
+        <button type="button" disabled="@(_busy || _config.ApiKeyHash is null)" @onclick="RevokeKeyAsync">Revoke key</button>
+        @if (_newKey is not null)
+        {
+            <label>New inference key (shown once)<input readonly type="password" value="@_newKey" autocomplete="off" /></label>
+            <button type="button" @onclick="CopyKeyAsync">Copy key</button>
+            <button type="button" @onclick="ForgetKey">Dismiss key</button>
+            <p class="config-note" role="status">@_keyNotice</p>
+        }
+    </details>
+</section>
+
+@if (_config.Instances.FirstOrDefault(instance => Selection.IsSelected("Llm", instance.Id)) is { } selected)
+{
+    <section class="backend-details llm-details" aria-label="@($"LLM details for {selected.Name}")">
+        <h2>@selected.Name</h2>
+        <dl>
+            <dt>Provider</dt><dd>@selected.Provider</dd>
+            <dt>Inference base URL</dt><dd>@selected.BaseUrl</dd>
+            <dt>Readiness</dt><dd role="status">@(_observations.GetValueOrDefault(selected.Id) ?? "First check pending")</dd>
+            @if (selected.IsManaged)
+            {
+                <dt>Process</dt><dd role="status">@Lifecycle.GetStatus(selected.Id).Message</dd>
+                <dt>GPU group</dt><dd>@(selected.GpuGroup ?? "None (CPU-only)")</dd>
+                <dt>Start with PSM</dt><dd>@(selected.Launch!.StartWithApp ? "Enabled" : "Disabled")</dd>
+            }
+        </dl>
+        <h3>Public model aliases</h3>
+        <ul class="aliases">
+            @foreach (var alias in _config.Aliases.Where(alias => alias.InstanceId == selected.Id))
+            {
+                <li><code>@alias.Name</code> = @(alias.DiscoverModel ? "First upstream model (migrated setting)" : alias.Model)</li>
+            }
+        </ul>
+        <p class="config-note">GPU groups block only conflicting PSM-owned LLM processes. Check LM Studio, SwarmUI and other unmanaged workloads yourself before starting. A reachable endpoint does not prove that its model fits in memory.</p>
+        @if (selected.Launch?.LegacyArguments is not null)
+        {
+            <p class="config-note">Imported native launch settings are preserved unchanged. Their network binding and GPU use are not verified; review them before starting.</p>
+        }
+        <div class="detail-actions">
+            @if (selected.IsManaged)
+            {
+                <button type="button" disabled="@_busy" @onclick="() => ToggleAsync(selected)">@(Lifecycle.GetStatus(selected.Id).IsRunning ? "Stop" : "Start")</button>
+            }
+            <button type="button" disabled="@_busy" @onclick="() => Edit(selected)">Edit</button>
+            <button type="button" disabled="@_busy" @onclick="() => RemoveAsync(selected)">Remove</button>
+        </div>
+    </section>
+}
+
+@if (_editing)
+{
+    <div class="editor-backdrop" role="presentation" @onclick="CloseEditor" @onkeydown="EditorKey">
+        <section class="editor-panel" role="dialog" aria-modal="true" aria-labelledby="llm-editor-title" @onclick:stopPropagation="true">
+            <MudFocusTrap>
+                <div class="section-heading"><h3 id="llm-editor-title">@(_editingId is null ? "Add LLM instance" : "Edit LLM instance")</h3><button type="button" aria-label="Close LLM editor" disabled="@_busy" @onclick="CloseEditor">Close</button></div>
+                @if (_editorError is not null) { <p role="alert">@_editorError</p> }
+                <form @onsubmit="SaveAsync" @onsubmit:preventDefault="true">
+                    <fieldset disabled="@_busy">
+                        <label>Instance name<input @bind="_name" maxlength="60" required autofocus /></label>
+                        <label>Provider<select aria-label="Provider" @bind="_provider" @bind:after="ProviderChanged"><option value="@LlmProvider.LlamaCpp">llama.cpp</option><option value="@LlmProvider.Strata">Strata</option><option value="@LlmProvider.OpenAiCompatible">OpenAI-compatible</option></select></label>
+                        <label class="checkbox"><input type="checkbox" @bind="_managed" disabled="@(_provider == LlmProvider.OpenAiCompatible && _legacyArguments is null)" />Managed local process</label>
+                        @if (_managed)
+                        {
+                            <label>Native executable path<input @bind="_executable" required placeholder="@(_provider == LlmProvider.Strata ? @"C:\Servers\Strata\.venv\Scripts\python.exe" : @"C:\Servers\llama.cpp\llama-server.exe")" /></label>
+                            <label>Working directory (optional)<input @bind="_workingDirectory" /></label>
+                            <label>Port<input type="number" min="1" max="65535" @bind="_port" required /></label>
+                            <label>GPU resource group (blank only for CPU-only)<input @bind="_gpuGroup" maxlength="100" /></label>
+                            <label class="checkbox"><input type="checkbox" @bind="_autostart" />Start with Personal Server Manager</label>
+                            @if (_legacyArguments is not null)
+                            {
+                                <label>Imported native arguments<textarea @bind="_legacyArguments" rows="4"></textarea></label>
+                                <label>Imported inference base URL<input @bind="_url" type="url" required /></label>
+                            }
+                            else if (_provider == LlmProvider.Strata)
+                            {
+                                <label>Strata Terminal script<input @bind="_strataScript" required placeholder="C:\Servers\Strata\terminal\strata.py" /></label>
+                                <label>Strata run config / profile path<input @bind="_strataConfig" required /></label>
+                                <label>Strata components directory (for component-based configs)<input @bind="_strataComponents" /></label>
+                            }
+                            else
+                            {
+                                <label>GGUF model path<input @bind="_modelPath" required /></label>
+                                <label>Server model identifier<input @bind="_modelId" required /></label>
+                                <label>Context tokens<input type="number" min="512" max="2097152" @bind="_context" required /></label>
+                                <label>KV cache precision<select aria-label="KV cache precision" @bind="_cache"><option>f16</option><option>q8_0</option><option>q4_0</option></select></label>
+                                <label>GPU layers<input @bind="_gpuLayers" required /></label>
+                                <label>Parallel request slots<input type="number" min="1" max="64" @bind="_parallel" required /></label>
+                                <label>Vision projector (optional)<input @bind="_projector" /></label>
+                            }
+                        }
+                        else { <label>Inference base URL (including /v1)<input type="url" @bind="_url" required placeholder="http://127.0.0.1:8080/v1" /></label> }
+                        <label>Upstream API key (blank keeps existing)<input type="password" @bind="_apiKey" autocomplete="new-password" /></label>
+                        <label class="checkbox"><input type="checkbox" @bind="_clearApiKey" />Clear existing upstream key</label>
+                        <label>Model aliases (one public-alias=upstream-model per line)<textarea @bind="_aliases" rows="4" placeholder="local-chat=qwen3.8-27b"></textarea></label>
+                        <p class="config-note">Requests never automatically start or switch servers. Upstream capabilities, including vision and tools, depend on the selected model.</p>
+                        <div class="detail-actions"><button type="button" @onclick="CloseEditor">Cancel</button><button type="submit">@(_busy ? "Saving..." : "Save instance")</button></div>
+                    </fieldset>
+                </form>
+            </MudFocusTrap>
+        </section>
+    </div>
+}
+
+@code {
+    [CascadingParameter] public BackendSelection Selection { get; set; } = null!;
+    [Parameter] public EventCallback<int> CountChanged { get; set; }
+    [Inject] private IJSRuntime JavaScript { get; set; } = null!;
+    private readonly CancellationTokenSource _lifetime = new();
+    private LlmConfiguration _config = LlmConfiguration.Empty;
+    private readonly Dictionary<Guid, bool> _ready = [];
+    private readonly Dictionary<Guid, string> _observations = [];
+    private bool _loading = true, _busy, _editing, _managed, _autostart, _clearApiKey, _disposed;
+    private string? _error, _editorError, _newKey, _keyNotice, _legacyArguments;
+    private Guid? _editingId;
+    private LlmProvider _provider = LlmProvider.LlamaCpp;
+    private string _name = "", _url = "http://127.0.0.1:8080/v1", _executable = "", _workingDirectory = "";
+    private string _gpuGroup = "gpu-0", _modelPath = "", _modelId = "local-model", _cache = "f16", _gpuLayers = "all";
+    private string _projector = "", _strataScript = "", _strataConfig = "", _strataComponents = "", _apiKey = "", _aliases = "";
+    private int _port = 8080, _context = 32768, _parallel = 1;
+    private string ClientUrl => new Uri(new Uri(Navigation.BaseUri), "api/llm/v1").AbsoluteUri;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Selection.Changed += SelectionChanged;
+        await RunAsync(ReloadAsync);
+    }
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) _ = RefreshPeriodicallyAsync();
+        return Task.CompletedTask;
+    }
+
+    private void SelectionChanged() => _ = InvokeAsync(StateHasChanged);
+    private async Task ReloadAsync()
+    {
+        _config = await Store.GetAsync(_lifetime.Token);
+        await CountChanged.InvokeAsync(_config.Instances.Count);
+        _loading = false;
+        await ObserveAsync();
+    }
+
+    private async Task ObserveAsync()
+    {
+        var observations = await Task.WhenAll(_config.Instances.Select(async instance =>
+            (instance.Id, Observation: await Lifecycle.ObserveAsync(instance, _lifetime.Token))));
+        foreach (var (id, observation) in observations)
+        {
+            _ready[id] = observation.IsReady;
+            _observations[id] = observation.Message;
+        }
+    }
+
+    private async Task RefreshPeriodicallyAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_lifetime.Token))
+                await InvokeAsync(async () =>
+                {
+                    await RunAsync(ReloadAsync);
+                    if (!_disposed) StateHasChanged();
+                });
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        if (_busy || _disposed) return;
+        _busy = true;
+        _error = null;
+        try { await action(); }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException or CryptographicException)
+        {
+            var message = exception is InvalidDataException ? exception.Message : "The LLM operation failed. Check configuration and access permissions.";
+            if (_editing) _editorError = message; else _error = message;
+        }
+        finally { _busy = false; _loading = false; }
+    }
+
+    private void Edit(LlmInstance? instance)
+    {
+        ForgetKey();
+        _editingId = instance?.Id;
+        _name = instance?.Name ?? "";
+        _provider = instance?.Provider ?? LlmProvider.LlamaCpp;
+        _managed = instance?.IsManaged ?? false;
+        _url = instance?.BaseUrl ?? "http://127.0.0.1:8080/v1";
+        var launch = instance?.Launch ?? new LlmLaunchSettings();
+        (_executable, _workingDirectory, _port, _modelPath, _modelId) =
+            (launch.ExecutablePath, launch.WorkingDirectory, launch.Port, launch.ModelPath, launch.ModelId);
+        (_context, _cache, _gpuLayers, _parallel, _projector) =
+            (launch.ContextSize, launch.CacheType, launch.GpuLayers, launch.Parallel, launch.ProjectorPath);
+        (_strataScript, _strataConfig, _legacyArguments, _autostart) =
+            (launch.StrataScriptPath, launch.StrataConfigPath, launch.LegacyArguments, launch.StartWithApp);
+        _strataComponents = launch.StrataComponentsDirectory;
+        _gpuGroup = instance?.GpuGroup ?? "gpu-0";
+        _aliases = string.Join("\n", _config.Aliases.Where(alias => alias.InstanceId == instance?.Id).Select(alias => $"{alias.Name}={alias.Model}"));
+        _apiKey = "";
+        _clearApiKey = false;
+        _editorError = null;
+        _editing = true;
+    }
+
+    private Task SaveAsync() => RunAsync(async () =>
+    {
+        var id = _editingId ?? Guid.NewGuid();
+        var previous = _config.Instances.FirstOrDefault(instance => instance.Id == id);
+        var launch = !_managed ? null : new LlmLaunchSettings(_executable.Trim(), _workingDirectory.Trim(), _port,
+            _modelPath.Trim(), _modelId.Trim(), _context, _cache, _gpuLayers.Trim(), _parallel, _projector.Trim(),
+            _strataScript.Trim(), _strataConfig.Trim(), _legacyArguments, _autostart, _strataComponents.Trim());
+        if (_managed && _provider == LlmProvider.OpenAiCompatible && _legacyArguments is null)
+            throw new InvalidDataException("Choose llama.cpp or Strata for a new managed instance.");
+        var instance = new LlmInstance(id, _name.Trim(), _provider,
+            _managed && _legacyArguments is null ? $"http://127.0.0.1:{_port}/v1" : _url.Trim().TrimEnd('/'),
+            _clearApiKey ? null : string.IsNullOrWhiteSpace(_apiKey) ? previous?.ApiKey : _apiKey.Trim(),
+            launch, string.IsNullOrWhiteSpace(_gpuGroup) ? null : _gpuGroup.Trim());
+        var aliases = _aliases.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(line =>
+        {
+            var separator = line.IndexOf('=');
+            if (separator <= 0) throw new InvalidDataException("Write each model alias as public-alias=upstream-model.");
+            var name = line[..separator].Trim();
+            var model = line[(separator + 1)..].Trim();
+            var importedDiscovery = _config.Aliases.Any(alias => alias.Name == name && alias.InstanceId == id && alias.DiscoverModel);
+            return new LlmModelAlias(name, id, model, importedDiscovery && model.Length == 0);
+        }).ToArray();
+        JsonLlmConfigurationStore.Validate(_config with
+        {
+            Instances = _config.Instances.Where(item => item.Id != id).Append(instance).ToArray(),
+            Aliases = _config.Aliases.Where(alias => alias.InstanceId != id).Concat(aliases).ToArray()
+        });
+        await Lifecycle.SaveInstanceAsync(instance, aliases, _lifetime.Token);
+        _editing = false;
+        _apiKey = "";
+        await ReloadAsync();
+    });
+
+    private Task ToggleAsync(LlmInstance instance) => RunAsync(async () =>
+    {
+        try
+        {
+            if (Lifecycle.GetStatus(instance.Id).IsRunning) await Lifecycle.StopInstanceAsync(instance.Id, _lifetime.Token);
+            else await Lifecycle.StartAsync(instance.Id, _lifetime.Token);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or ArgumentException or
+            UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException)
+        {
+            // The lifecycle records a sanitized reason, such as the instance holding the GPU group.
+            throw new InvalidDataException($"{instance.Name}: {Lifecycle.GetStatus(instance.Id).Message}", exception);
+        }
+        finally { await ObserveAsync(); }
+    });
+
+    private Task RemoveAsync(LlmInstance instance) => RunAsync(async () =>
+    {
+        await Lifecycle.RemoveInstanceAsync(instance.Id, _lifetime.Token);
+        Selection.Clear("Llm", instance.Id);
+        await ReloadAsync();
+    });
+
+    private Task GenerateKeyAsync() => RunAsync(async () =>
+    {
+        _newKey = await Keys.GenerateAndStoreAsync(_lifetime.Token);
+        _keyNotice = "Copy this key now; it will not be shown again.";
+        _config = await Store.GetAsync(_lifetime.Token);
+    });
+
+    private Task RevokeKeyAsync() => RunAsync(async () =>
+    {
+        await Keys.RevokeAsync(_lifetime.Token);
+        ForgetKey();
+        _config = await Store.GetAsync(_lifetime.Token);
+    });
+
+    private Task CopyKeyAsync() => RunAsync(async () =>
+    {
+        try { await JavaScript.InvokeVoidAsync("navigator.clipboard.writeText", _newKey); _keyNotice = "Key copied."; }
+        catch (JSException) { _keyNotice = "Clipboard access failed. Copy the key from the field."; }
+    });
+
+    private void ForgetKey() { _newKey = null; _keyNotice = null; }
+    private void ProviderChanged() { if (_provider == LlmProvider.OpenAiCompatible && _legacyArguments is null) _managed = false; }
+    private void CloseEditor() { if (!_busy) { _editing = false; _apiKey = ""; } }
+    private void EditorKey(KeyboardEventArgs args) { if (args.Key == "Escape") CloseEditor(); }
+    public void Dispose()
+    {
+        _disposed = true;
+        ForgetKey();
+        Selection.Changed -= SelectionChanged;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

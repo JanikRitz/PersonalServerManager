@@ -3,6 +3,7 @@
 @using PersonalServerManager.LocalLibraries
 @using PersonalServerManager.Search
 @using PersonalServerManager.SwarmUI
+@using PersonalServerManager.Llm
 @implements IDisposable
 @inject ILocalLibraryStore LibraryStore
 @inject LocalLibraryClient LibraryClient
@@ -11,7 +12,7 @@
 @inject CoverPromptService PromptService
 @inject CoverPresetStore PresetStore
 @inject CalibreCoverWriter CoverWriter
-@inject ManagedPromptServer PromptServer
+@inject ILlmConfigurationStore LlmStore
 
 <PageTitle>Cover Studio | Personal Server Manager</PageTitle>
 
@@ -98,8 +99,7 @@
                     }
                 </div>
                 <div class="llm-line">
-                    @if (_executable.Length > 0) { <span class="dot @(PromptServer.Status.IsRunning ? "on" : null)" title="@(PromptServer.Status.IsRunning ? "Prompt server running" : "Prompt server stopped")"></span> }
-                    <span class="llm-text"><strong>LLM</strong> @(_llmModel.Length > 0 ? _llmModel : "first available model") <span class="muted">@@ @_baseUrl</span></span>
+                    <span class="llm-text"><strong>LLM</strong> @(_llmModel.Length > 0 ? _llmModel : "Select a model") <span class="muted">via PSM</span></span>
                     <button class="icon-btn small" type="button" title="Configure prompt LLM" aria-label="Configure prompt LLM" @onclick="OpenLlmSettings" disabled="@_busy"><MudIcon Icon="@Icons.Material.Outlined.Settings" Size="Size.Small" /></button>
                 </div>
                 <div class="prompt-heading"><label for="cover-prompt">Image prompt</label><span class="prompt-actions"><button class="text-action" type="button" @onclick="GeneratePromptAsync" disabled="@(_book is null || Preset is null || _busy)">@(_working == Work.Prompt ? "Writing..." : "Write with LLM")</button><button class="info-btn" type="button" title="Show prompt sent to the LLM" aria-label="Show prompt sent to the LLM" aria-expanded="@_promptPreviewOpen" @onclick="TogglePromptPreview" disabled="@(_book is null || Preset is null)"><MudIcon Icon="@Icons.Material.Outlined.Info" Size="Size.Small" /></button></span></div>
@@ -207,19 +207,15 @@
                 <p class="muted">Used by all presets to write image prompts.</p>
                 @if (_dialogError is not null) { <p class="notice error-notice" role="alert">@_dialogError</p> }
                 <fieldset class="plain" disabled="@_busy">
-                    <fieldset class="group"><legend>Endpoint</legend>
-                        <label>LLM endpoint<input type="url" @bind="_draftBaseUrl" autocomplete="off" /></label>
-                        <label>LLM model<input @bind="_draftLlmModel" placeholder="First available model" maxlength="1024" /></label>
-                    </fieldset>
-                    <fieldset class="group"><legend>Managed prompt server</legend>
-                        <p class="server-state"><span class="dot @(PromptServer.Status.IsRunning ? "on" : null)"></span>@PromptServer.Status.Message
-                            @if (PromptServer.Status.IsRunning) { <button class="text-action" type="button" @onclick="StopServerAsync">Stop server</button> }
-                            else { <button class="text-action" type="button" @onclick="StartServerAsync">Start server</button> }
-                        </p>
-                        <label>Executable path<input @bind="_draftExecutable" disabled="@PromptServer.Status.IsRunning" /></label>
-                        <label>Arguments<input @bind="_draftArguments" disabled="@PromptServer.Status.IsRunning" /></label>
-                        <label>Working directory<input @bind="_draftWorkingDirectory" disabled="@PromptServer.Status.IsRunning" /></label>
-                        <label class="checkbox-label"><input type="checkbox" @bind="_draftStartWithApp" disabled="@PromptServer.Status.IsRunning" />Start with Personal Server Manager</label>
+                    <fieldset class="group"><legend>Instance and model</legend>
+                        <label>Prompt model<select aria-label="Prompt model" @bind="_draftLlmModel">
+                            <option value="">Select a model alias</option>
+                            @foreach (var alias in _llmAliases)
+                            {
+                                <option value="@alias.Name">@(_llmInstances.FirstOrDefault(instance => instance.Id == alias.InstanceId)?.Name) / @alias.Name</option>
+                            }
+                        </select></label>
+                        <p class="muted">Configure instances, model aliases and server lifecycle in <a href="/backends">LLM / AI management</a>. Requests do not start a stopped server.</p>
                     </fieldset>
                     <div class="editor-actions">
                         <span class="spacer"></span>
@@ -270,15 +266,16 @@
     private IReadOnlyList<SwarmUIInstance> _swarms = [];
     private IReadOnlyList<CoverPreset> _presets = [];
     private IReadOnlyList<LibraryItem> _suggestions = [];
-    private ManagedPromptServerSettings _server = new();
-    private string _libraryId = "", _query = "", _prompt = "", _baseUrl = "", _llmModel = "", _executable = "";
+    private IReadOnlyList<LlmModelAlias> _llmAliases = [];
+    private IReadOnlyList<LlmInstance> _llmInstances = [];
+    private string _libraryId = "", _query = "", _prompt = "", _baseUrl = "", _llmModel = "";
     private string _instruction = CoverPromptSettings.DefaultInstruction;
-    private string _draftBaseUrl = "", _draftLlmModel = "", _draftExecutable = "", _draftArguments = "", _draftWorkingDirectory = "";
+    private string _draftLlmModel = "";
     private string? _suggestionsKey, _error, _dialogError, _promptNote, _imageType, _imageUrl;
     private bool _withoutCover = true, _comboOpen, _searching, _searchFailed, _loaded, _upscaled, _applied, _disposed, _promptPreviewOpen;
     private string? _promptExcerpt, _promptImageUrl;
     private bool _promptImageAttached;
-    private bool _confirmDelete, _llmOpen, _draftStartWithApp;
+    private bool _confirmDelete, _llmOpen;
     private int _active = -1, _coverVersion;
     private Guid _presetId;
     private LibraryItem? _book;
@@ -341,9 +338,10 @@
         _libraries = (await LibraryStore.GetAllAsync(token)).Where(library => library.IsCalibre).ToArray();
         _swarms = await SwarmStore.GetAllAsync(token);
         var settings = await PromptService.GetSettingsAsync(token);
-        (_baseUrl, _llmModel, _instruction) = (settings.BaseUrl, settings.Model, settings.Instruction);
-        _server = await PromptServer.GetConfigurationAsync(token);
-        _executable = _server.ExecutablePath;
+        (_baseUrl, _instruction) = (settings.BaseUrl, settings.Instruction);
+        var llm = await LlmStore.GetAsync(token);
+        _llmModel = llm.CoverAlias ?? "";
+        (_llmAliases, _llmInstances) = (llm.Aliases, llm.Instances);
         _presets = await PresetStore.GetAllAsync(settings.Instruction, token);
         _presetId = _presets.FirstOrDefault()?.Id ?? Guid.Empty;
         if (_libraries.Count == 1) _libraryId = _libraries[0].Id.ToString();
@@ -445,9 +443,7 @@
 
     private void OpenLlmSettings()
     {
-        (_draftBaseUrl, _draftLlmModel) = (_baseUrl, _llmModel);
-        (_draftExecutable, _draftArguments, _draftWorkingDirectory, _draftStartWithApp) =
-            (_server.ExecutablePath, _server.Arguments, _server.WorkingDirectory, _server.StartWithApp);
+        _draftLlmModel = _llmModel;
         _dialogError = null;
         _llmOpen = true;
     }
@@ -483,31 +479,17 @@
         });
     }
 
-    private Task SaveLlmSettingsAsync() => RunAsync(Work.Settings, "Could not save the LLM settings. Check the endpoint URL, model, and server paths.", async token =>
+    private Task SaveLlmSettingsAsync() => RunAsync(Work.Settings, "Could not select the prompt model. Check the configured LLM aliases.", async token =>
     {
-        await SaveLlmCoreAsync(token);
+        await LlmStore.UpdateAsync(config =>
+        {
+            if (!config.Aliases.Any(alias => alias.Name == _draftLlmModel))
+                throw new InvalidDataException("Select an existing model alias in LLM / AI management.");
+            return config with { CoverAlias = _draftLlmModel };
+        }, token);
+        _llmModel = _draftLlmModel;
         _llmOpen = false;
     });
-
-    private Task StartServerAsync() => RunAsync(Work.Settings, "Could not start the prompt server. Check its executable and working directory.", async token =>
-    {
-        await SaveLlmCoreAsync(token);
-        await PromptServer.StartServerAsync(token);
-    });
-
-    private Task StopServerAsync() => RunAsync(Work.Settings, "Could not stop the prompt server.", token => PromptServer.StopServerAsync(token));
-
-    private async Task SaveLlmCoreAsync(CancellationToken token)
-    {
-        var settings = new CoverPromptSettings(_draftBaseUrl.Trim(), _draftLlmModel.Trim(), _instruction);
-        await PromptService.SaveSettingsAsync(settings, token);
-        (_baseUrl, _llmModel) = (settings.BaseUrl.TrimEnd('/'), settings.Model);
-        if (PromptServer.Status.IsRunning) return;
-        var server = new ManagedPromptServerSettings(_draftExecutable.Trim(), _draftArguments, _draftWorkingDirectory.Trim(), _draftStartWithApp);
-        await PromptServer.SaveConfigurationAsync(server, token);
-        _server = server;
-        _executable = server.ExecutablePath;
-    }
 
     private Task GeneratePromptAsync() => RunAsync(Work.Prompt, "Could not write a prompt. Check the LLM settings and connection.", async token =>
     {
@@ -531,8 +513,8 @@
         _promptImageAttached = image is not null;
         _promptImageUrl = image is null ? null : $"data:{image.ContentType};base64,{Convert.ToBase64String(image.Bytes)}";
         var author = book.Detail.Length > 1024 ? book.Detail[..1024] : book.Detail;
-        var prompt = await PromptService.GenerateAsync(new CoverPromptSettings(_baseUrl, _llmModel, preset.MetaPrompt),
-            book.Title, author, book.Description, token, excerpt, image);
+        var prompt = await PromptService.GenerateAsync(new CoverPromptSettings(_baseUrl, "", preset.MetaPrompt),
+            book.Title, author, book.Description, token, excerpt, image, modelAlias: _llmModel);
         token.ThrowIfCancellationRequested();
         _prompt = prompt;
         if (missing) _promptNote = "Some book content could not be read, so the prompt used the remaining context.";
@@ -624,6 +606,7 @@
             if (work == Work.Apply) SetError(dialog, "Cancellation requested. Check Calibre before retrying.");
         }
         catch (SwarmUIGenerationException exception) { SetError(dialog, $"SwarmUI: {exception.Message}"); }
+        catch (LlmGatewayException exception) { SetError(dialog, exception.Message); }
         catch (Exception exception) when (dialog && exception is InvalidDataException or InvalidOperationException) { _dialogError = exception.Message; }
         catch (Exception) { SetError(dialog, error); }
         finally { _working = null; _operation = null; }

@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using PersonalServerManager.Llm;
 
 namespace PersonalServerManager.Covers;
 
@@ -18,13 +20,18 @@ public sealed class CoverPromptService
     private static readonly HttpClient DefaultClient = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
     private readonly string _settingsPath;
     private readonly HttpClient _httpClient;
+    private readonly LlmGateway? _gateway;
+    private readonly ILlmConfigurationStore? _llmStore;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public CoverPromptService(string settingsPath, HttpClient? httpClient = null)
+    public CoverPromptService(string settingsPath, HttpClient? httpClient = null,
+        LlmGateway? gateway = null, ILlmConfigurationStore? llmStore = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsPath);
         _settingsPath = Path.GetFullPath(settingsPath);
         _httpClient = httpClient ?? DefaultClient;
+        _gateway = gateway;
+        _llmStore = llmStore;
     }
 
     public async Task<CoverPromptSettings> GetSettingsAsync(CancellationToken cancellationToken = default)
@@ -73,7 +80,8 @@ public sealed class CoverPromptService
     }
 
     public async Task<string> GenerateAsync(CoverPromptSettings settings, string title, string? author, string? description,
-        CancellationToken cancellationToken = default, string? excerpt = null, PromptImage? image = null)
+        CancellationToken cancellationToken = default, string? excerpt = null, PromptImage? image = null,
+        string? modelAlias = null)
     {
         settings = ValidateSettings(settings);
         if (string.IsNullOrWhiteSpace(title) || title.Length > 1024) throw new ArgumentException("A title of at most 1024 characters is required.", nameof(title));
@@ -84,7 +92,14 @@ public sealed class CoverPromptService
             BookContextReader.ImageType(image.Bytes) != image.ContentType))
             throw new ArgumentException("The prompt image is invalid.", nameof(image));
 
-        if (string.IsNullOrWhiteSpace(settings.Model)) settings = settings with { Model = await GetDefaultModelAsync(settings, cancellationToken) };
+        if (_gateway is not null)
+        {
+            modelAlias ??= _llmStore is null ? null : (await _llmStore.GetAsync(cancellationToken)).CoverAlias;
+            if (string.IsNullOrWhiteSpace(modelAlias))
+                throw new InvalidDataException("Select a cover prompt model in the LLM settings.");
+        }
+        else if (string.IsNullOrWhiteSpace(settings.Model))
+            settings = settings with { Model = await GetDefaultModelAsync(settings, cancellationToken) };
         var endpoint = new Uri(settings.BaseUrl.TrimEnd('/') + "/chat/completions");
         var text = $"Title: {title.Trim()}\nAuthor: {author?.Trim() ?? ""}\nDescription: {description?.Trim() ?? ""}";
         if (!string.IsNullOrWhiteSpace(excerpt)) text += $"\nOpening text:\n{excerpt.Trim()}";
@@ -94,25 +109,29 @@ public sealed class CoverPromptService
             new { type = "text", text },
             new { type = "image_url", image_url = new { url = $"data:{image.ContentType};base64,{Convert.ToBase64String(image.Bytes)}" } }
         };
+        var payload = new
+        {
+            model = settings.Model,
+            messages = new object[]
+            {
+                new { role = "system", content = settings.Instruction },
+                new { role = "user", content = userContent }
+            },
+            stream = false
+        };
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
-            Content = JsonContent.Create(new
-            {
-                model = settings.Model,
-                messages = new object[]
-                {
-                    new { role = "system", content = settings.Instruction },
-                    new { role = "user", content = userContent }
-                },
-                stream = false
-            })
+            Content = JsonContent.Create(payload)
         };
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(RequestTimeout);
         try
         {
-            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            if (response.RequestMessage?.RequestUri is { } responseUri && responseUri != endpoint)
+            using var response = _gateway is null
+                ? await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+                : await _gateway.SendAsync(modelAlias!, JsonSerializer.SerializeToNode(payload) is JsonObject node
+                    ? node : throw new InvalidDataException("The cover prompt request could not be constructed."), timeout.Token);
+            if (_gateway is null && response.RequestMessage?.RequestUri is { } responseUri && responseUri != endpoint)
                 throw new HttpRequestException("The cover prompt endpoint redirected the request.", null, HttpStatusCode.Redirect);
             if ((int)response.StatusCode is >= 300 and < 400)
                 throw new HttpRequestException("The cover prompt endpoint returned a redirect, which is not supported.", null, response.StatusCode);

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using PersonalServerManager.Llm;
 using PersonalServerManager.Covers;
 using Xunit;
 
@@ -9,6 +10,43 @@ namespace PersonalServerManager.Tests;
 
 public sealed class CoverPromptServiceTests
 {
+    [Fact]
+    public async Task Generate_UsesSharedAliasRoutingAndPreservesBookContext()
+    {
+        var instanceId = Guid.NewGuid();
+        var store = new AliasStore(new(
+            [new(instanceId, "Shared", LlmProvider.OpenAiCompatible, "http://localhost:9000/prefix/v1", "fixture-key")],
+            [new("cover-model", instanceId, "upstream-model")], "cover-model"));
+        using var gateway = new LlmGateway(store, new StubHandler(async request =>
+        {
+            Assert.Equal("http://localhost:9000/prefix/v1/chat/completions", request.RequestUri!.AbsoluteUri);
+            Assert.Equal("fixture-key", request.Headers.Authorization?.Parameter);
+            using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            Assert.Equal("upstream-model", payload.RootElement.GetProperty("model").GetString());
+            var messages = payload.RootElement.GetProperty("messages");
+            Assert.Equal("Keep this instruction.", messages[0].GetProperty("content").GetString());
+            Assert.Contains("Opening text:\nOpening passage", messages[1].GetProperty("content").GetString());
+            Assert.False(payload.RootElement.GetProperty("stream").GetBoolean());
+            return Json("{\"choices\":[{\"message\":{\"content\":\"Shared routed prompt\"}}]}");
+        }));
+        var service = new CoverPromptService("unused.json", gateway: gateway, llmStore: store);
+        Assert.Equal("Shared routed prompt", await service.GenerateAsync(
+            new(Instruction: "Keep this instruction."), "Book", "Writer", "Story", excerpt: "Opening passage"));
+        var missing = await Assert.ThrowsAsync<LlmGatewayException>(() => service.GenerateAsync(
+            new(), "Book", null, null, modelAlias: "deleted-model"));
+        Assert.Equal(404, missing.StatusCode);
+    }
+
+    private sealed class AliasStore(LlmConfiguration config) : ILlmConfigurationStore
+    {
+        public Task<LlmConfiguration> GetAsync(CancellationToken cancellationToken = default) => Task.FromResult(config);
+        public Task UpdateAsync(Func<LlmConfiguration, LlmConfiguration> update, CancellationToken cancellationToken = default)
+        {
+            config = update(config);
+            return Task.CompletedTask;
+        }
+    }
+
     [Fact]
     public async Task Settings_DefaultRoundTripAndInvalidFileIsPreserved()
     {

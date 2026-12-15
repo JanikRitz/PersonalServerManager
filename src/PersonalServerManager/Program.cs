@@ -16,6 +16,7 @@ using PersonalServerManager.SwarmUI;
 using PersonalServerManager.Feeds;
 using PersonalServerManager.Covers;
 using PersonalServerManager.RandomPlot;
+using PersonalServerManager.Llm;
 using Yarp.ReverseProxy.Forwarder;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -83,11 +84,17 @@ builder.Services.AddSingleton<IHydrusInstanceStore>(services => new JsonHydrusIn
     services.GetRequiredService<IDataProtectionProvider>().CreateProtector("HydrusApiKey.v1")));
 builder.Services.AddSingleton<ISwarmUIClient>(_ => new SwarmUIClient());
 builder.Services.AddSingleton<SwarmUICoverGenerator>(_ => new SwarmUICoverGenerator());
-builder.Services.AddSingleton(_ => new CoverPromptService(Path.Combine(dataDirectory, "cover-prompt-settings.json")));
+builder.Services.AddSingleton<ILlmConfigurationStore>(services => new JsonLlmConfigurationStore(
+    Path.Combine(dataDirectory, "llm-instances.json"),
+    services.GetRequiredService<IDataProtectionProvider>().CreateProtector("LlmUpstreamKey.v1"),
+    dataDirectory));
+builder.Services.AddLlmGateway();
+builder.Services.AddSingleton<ManagedLlmService>();
+builder.Services.AddSingleton<ILlmInstanceLifecycle>(services => services.GetRequiredService<ManagedLlmService>());
+builder.Services.AddHostedService(services => services.GetRequiredService<ManagedLlmService>());
+builder.Services.AddSingleton(services => new CoverPromptService(Path.Combine(dataDirectory, "cover-prompt-settings.json"),
+    gateway: services.GetRequiredService<LlmGateway>(), llmStore: services.GetRequiredService<ILlmConfigurationStore>()));
 builder.Services.AddSingleton(_ => new CoverPresetStore(Path.Combine(dataDirectory, "cover-presets.json")));
-builder.Services.AddSingleton(services => new ManagedPromptServer(Path.Combine(dataDirectory, "managed-prompt-server.json"),
-    services.GetRequiredService<ILogger<ManagedPromptServer>>()));
-builder.Services.AddHostedService(services => services.GetRequiredService<ManagedPromptServer>());
 builder.Services.AddSingleton<CalibreCoverWriter>();
 builder.Services.AddSingleton<ISwarmUIInstanceStore>(_ => new JsonSwarmUIInstanceStore(
     Path.Combine(dataDirectory, "swarmui-instances.json")));
@@ -192,6 +199,7 @@ app.UseRateLimiter();
 
 app.UseAntiforgery();
 app.MapAccountEndpoints();
+app.MapLlmEndpoints();
 app.MapPreviewEndpoints();
 app.MapLocalLibraryEndpoints();
 app.MapManagedServiceProxy();

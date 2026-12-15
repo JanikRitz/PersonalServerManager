@@ -22,12 +22,109 @@ cookie, antiforgery protection, and a per-IP request limit.
 
 The main page is a focused library search. Use the gear icon to open **Server
 Management** (`/backends`), where Stash, Hydrus, SwarmUI, Calibre, Notes, Comic
-Companion, and RandomPlotGenerator
+Companion, RandomPlotGenerator, and LLM / AI
 instances are grouped by backend. Select an instance to see its details
 and settings; managed lifecycle controls are available on its row. Stash,
 Hydrus, SwarmUI, Calibre, Comic Companion, and RandomPlotGenerator support **External** and **Managed** modes; Notes are local
 folders with optional Git sync, not managed servers. Use the search link to return
 to the main page.
+
+## LLM / AI
+
+The **LLM / AI** group connects multiple OpenAI-compatible inference endpoints,
+including llama.cpp and Strata. Public model aliases select an instance and its
+upstream model ID. Several aliases can use the same instance; names are unique
+and case-sensitive. They are separate from backend process names.
+
+For **External**, enter the inference base URL, including `/v1` and any reverse
+proxy prefix, plus an optional upstream API key. Keys are encrypted with Windows
+DPAPI-backed Data Protection. Leaving the key blank on edit preserves it; use
+the explicit clear option to remove it.
+
+For **Managed llama.cpp**, select an existing native `llama-server.exe` and GGUF,
+then configure its port, model identifier, context, cache precision, GPU layers,
+parallel slots, and optional vision projector. For **Managed Strata**, select
+the installation's native Python executable, Terminal `strata.py` script, and
+an existing compatible run-config/profile file. Select its components directory
+when the config references an installed engine component. PSM uses foreground serving,
+not the detached `strata launch --no-tui` command. Install engines, dependencies,
+and compatible model files separately; PSM does not download them on startup.
+An arbitrary llama.cpp GGUF is not necessarily supported by Strata.
+
+New managed instances bind to loopback. PSM does not adopt existing processes,
+take occupied ports, or automatically start a backend for an inference request.
+Use Start/Stop in management or opt into **Start with Personal Server Manager**.
+Process state and inference readiness are shown separately. Stop a managed
+instance before editing or removing it; removing it keeps model and install files.
+
+Managed GPU instances default to the exclusive `gpu-0` resource group. Another
+PSM-owned LLM in that group blocks a launch, including concurrent or startup
+launches. Use different groups only for genuinely independent GPUs; leave the
+group blank only for CPU-only workloads. This is not GPU discovery or a memory
+fit check. LM Studio, SwarmUI, externally started models, and other unmanaged
+workloads are outside this guard: check them yourself before starting a model.
+PSM never automatically stops another workload to free GPU memory.
+
+### Common inference endpoint
+
+Open **Client connection and API key** in the LLM group to generate an inference
+key. Copy it when generated; only its digest is stored. Rotation/revocation
+invalidates the previous key. This key is separate from upstream credentials and
+cannot access management. Browser sign-in alone does not authorize these routes.
+
+- OpenAI-compatible base URL: `http://localhost:5289/api/llm/v1`
+- `GET /models`: configured public aliases (not a readiness guarantee).
+- `POST /chat/completions`: streaming and non-streaming requests.
+
+Configure clients with that base URL, an alias such as `local-chat`, and your
+inference key. For example, with the key already in a local environment variable:
+
+```powershell
+$headers = @{ Authorization = "Bearer $env:PSM_INFERENCE_KEY" }
+$body = @{
+    model = 'local-chat'
+    messages = @(@{ role = 'user'; content = 'Reply with a short greeting.' })
+    stream = $false
+} | ConvertTo-Json -Depth 8
+Invoke-RestMethod 'http://localhost:5289/api/llm/v1/chat/completions' `
+    -Method Post -Headers $headers -ContentType 'application/json' -Body $body
+```
+
+Tool calls, reasoning, image content, and provider-specific options are forwarded
+without inventing unsupported model capabilities. Unknown aliases and unavailable
+targets return errors, not fallback to another model. A stopped managed instance
+returns `503` with code `instance_stopped` without contacting its port; requests
+never start it. Client-correctable upstream rejections (for example `400` context
+overflow or `429`) keep their status and include the upstream error message;
+other upstream failures map to `502`/`504`. Client disconnects cancel
+upstream work; failed generations are not automatically retried. Redirects are
+not followed. There is no general upstream/admin-path proxy, Responses interface,
+embeddings endpoint, or new chat UI. Existing HTTPS/network restrictions still
+apply; keep bearer keys off untrusted plaintext connections.
+
+### Existing cover LLM settings
+
+Before LLM autostart, PSM automatically imports saved cover endpoint/model and
+managed prompt-server settings into `llm-instances.json`, including a
+`cover-default` alias and Covers selection. Migration is atomic and repeatable
+without duplicate imports. The original `cover-prompt-settings.json` and
+`managed-prompt-server.json` files remain untouched for backup; after migration,
+edit instance/lifecycle settings through LLM / AI, not those old files.
+Back up the full manager data directory and key ring before moving installations.
+
+Custom native executable arguments are retained as a compatibility launch mode,
+without guessing equivalent provider flags. Review their network binding and GPU
+behavior yourself. Imported blank model settings retain first-model discovery;
+new aliases require an explicit upstream model ID. Invalid legacy files report
+an error instead of being overwritten or silently reset. A clean installation
+does not create an example server.
+
+Covers now selects a configured instance/model alias and sends requests through
+the same in-process routing used by the proxy. Its instructions, presets, text
+excerpts, and image attachments are preserved. Removing the selected alias does
+not silently select another model; choose a replacement in Covers.
+
+## Stash
 
 Add each external Stash instance using one base URL (for example,
 `http://127.0.0.1:9999/`) and optional API key. The GraphQL endpoint is derived
