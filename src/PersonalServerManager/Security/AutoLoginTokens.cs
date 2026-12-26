@@ -50,6 +50,16 @@ public sealed class AutoLoginTokens
         }
         catch (FormatException)
         {
+            // Some clients percent-encode the query before handing it to the
+            // WebView; undo that before giving up.
+        }
+
+        try
+        {
+            return Convert.FromBase64String(Uri.UnescapeDataString(token));
+        }
+        catch (FormatException)
+        {
             return null;
         }
     }

@@ -13,8 +13,11 @@ public static class AccountEndpoints
 {
     public static void MapAccountEndpoints(this WebApplication app)
     {
-        app.MapGet("/account", async (HttpContext context, IAntiforgery antiforgery, IAdminCredentialStore credentials, string? returnUrl) =>
+        app.MapGet("/account", async (HttpContext context, IAntiforgery antiforgery, IAdminCredentialStore credentials, string? returnUrl, ILoggerFactory loggerFactory) =>
         {
+            var log = loggerFactory.CreateLogger("autologin");
+            log.LogInformation("GET /account authenticated={Auth} cookie={Cookie}",
+                context.User.Identity?.IsAuthenticated == true, context.Request.Headers.Cookie.ToString());
             if (context.User.Identity?.IsAuthenticated == true)
             {
                 return Results.Redirect(SafeRedirectTarget(returnUrl));
@@ -76,8 +79,12 @@ public static class AccountEndpoints
         // The permanent login link: a signed token in the URL replays the sign-in
         // from browsers whose cookie jar is per-session (the Hermes Android app's
         // built-in browser asks for the password on every open otherwise).
-        app.MapGet("/account/login", async (HttpContext context, AutoLoginTokens autoLogin, string? k, string? to) =>
+        app.MapGet("/account/login", async (HttpContext context, AutoLoginTokens autoLogin, string? k, string? to, ILoggerFactory loggerFactory) =>
         {
+            var log = loggerFactory.CreateLogger("autologin");
+            log.LogInformation("GET /account/login k={K} to={To} ua={UA} cookie={Cookie}",
+                k ?? "(none)", to ?? "(none)", context.Request.Headers.UserAgent.ToString(),
+                context.Request.Headers.Cookie.ToString());
             if (!string.IsNullOrEmpty(k) && await autoLogin.VerifyAsync(k, context.RequestAborted))
             {
                 await SignInAsync(context);

@@ -26,6 +26,9 @@ builder.Logging.AddFilter<Microsoft.Extensions.Logging.Console.ConsoleLoggerProv
 builder.Logging.AddFilter<Microsoft.Extensions.Logging.Console.ConsoleLoggerProvider>(
     category: "Microsoft.Hosting.Lifetime",
     level: LogLevel.Information);
+builder.Logging.AddFilter<Microsoft.Extensions.Logging.Console.ConsoleLoggerProvider>(
+    category: "autologin",
+    level: LogLevel.Information);
 var allowInsecureHttp = builder.Configuration.GetValue<bool>("NetworkAccess:AllowInsecureHttp");
 
 // Add MudBlazor services
@@ -40,7 +43,12 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     {
         options.Cookie.Name = "PersonalServerManager.Auth";
         options.Cookie.HttpOnly = true;
-        options.Cookie.SameSite = SameSiteMode.Strict;
+        // Lax, not Strict: the Hermes Android app's GeckoView browser opens links
+        // from an external initiator, and Gecko withholds Strict cookies on
+        // top-level navigations whose initiator is cross-site — the sign-in
+        // cookie then never survives the redirect. Lax sends on top-level
+        // navigations (all we do) and is accepted by every client jar.
+        options.Cookie.SameSite = SameSiteMode.Lax;
         options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
         options.LoginPath = "/account";
         options.SlidingExpiration = true;
