@@ -13,21 +13,21 @@ public static class AccountEndpoints
 {
     public static void MapAccountEndpoints(this WebApplication app)
     {
-        app.MapGet("/account", async (HttpContext context, IAntiforgery antiforgery, IAdminCredentialStore credentials) =>
+        app.MapGet("/account", async (HttpContext context, IAntiforgery antiforgery, IAdminCredentialStore credentials, string? returnUrl) =>
         {
             if (context.User.Identity?.IsAuthenticated == true)
             {
-                return Results.Redirect("/");
+                return Results.Redirect(SafeRedirectTarget(returnUrl));
             }
 
             var enrollment = await credentials.GetPasswordHashAsync(context.RequestAborted) is null;
             if (enrollment && !IsLoopback(context))
             {
-                return Results.Content(AccountPage("Enrollment must be completed from the manager PC.", true, null), "text/html", statusCode: (int)HttpStatusCode.Forbidden);
+                return Results.Content(AccountPage("Enrollment must be completed from the manager PC.", true, null, returnUrl), "text/html", statusCode: (int)HttpStatusCode.Forbidden);
             }
 
             var tokens = antiforgery.GetAndStoreTokens(context);
-            return Results.Content(AccountPage(null, enrollment, tokens.RequestToken), "text/html");
+            return Results.Content(AccountPage(null, enrollment, tokens.RequestToken, returnUrl), "text/html");
         }).AllowAnonymous();
 
         app.MapPost("/account/enroll", async (HttpContext context, IAntiforgery antiforgery, IAdminCredentialStore credentials, IPasswordHasher<string> hasher) =>
@@ -41,21 +41,22 @@ public static class AccountEndpoints
             var form = await context.Request.ReadFormAsync(context.RequestAborted);
             var password = form["password"].ToString();
             var confirmation = form["confirmation"].ToString();
+            var returnUrl = form["returnUrl"].ToString();
             if (password.Length < 14 || !string.Equals(password, confirmation, StringComparison.Ordinal))
             {
                 return Results.Content(AccountPage("Use a password of at least 14 characters and enter it the same way twice.", true,
-                    antiforgery.GetAndStoreTokens(context).RequestToken), "text/html", statusCode: (int)HttpStatusCode.BadRequest);
+                    antiforgery.GetAndStoreTokens(context).RequestToken, returnUrl), "text/html", statusCode: (int)HttpStatusCode.BadRequest);
             }
 
             var hash = hasher.HashPassword("PersonalServerManager", password);
             if (!await credentials.TryCreateAsync(hash, context.RequestAborted))
             {
                 return Results.Content(AccountPage("Enrollment is already complete. Sign in instead.", false,
-                    antiforgery.GetAndStoreTokens(context).RequestToken), "text/html", statusCode: (int)HttpStatusCode.Conflict);
+                    antiforgery.GetAndStoreTokens(context).RequestToken, returnUrl), "text/html", statusCode: (int)HttpStatusCode.Conflict);
             }
 
             await SignInAsync(context);
-            return Results.Redirect("/");
+            return Results.Redirect(SafeRedirectTarget(returnUrl));
         }).AllowAnonymous().RequireRateLimiting("account");
 
         app.MapPost("/account/login", async (HttpContext context, IAntiforgery antiforgery, IAdminCredentialStore credentials, IPasswordHasher<string> hasher) =>
@@ -64,14 +65,15 @@ public static class AccountEndpoints
             var form = await context.Request.ReadFormAsync(context.RequestAborted);
             var storedHash = await credentials.GetPasswordHashAsync(context.RequestAborted);
             var password = form["password"].ToString();
+            var returnUrl = form["returnUrl"].ToString();
             if (storedHash is null || hasher.VerifyHashedPassword("PersonalServerManager", storedHash, password) == PasswordVerificationResult.Failed)
             {
                 return Results.Content(AccountPage("The password was not accepted.", false,
-                    antiforgery.GetAndStoreTokens(context).RequestToken), "text/html", statusCode: (int)HttpStatusCode.Unauthorized);
+                    antiforgery.GetAndStoreTokens(context).RequestToken, returnUrl), "text/html", statusCode: (int)HttpStatusCode.Unauthorized);
             }
 
             await SignInAsync(context);
-            return Results.Redirect("/");
+            return Results.Redirect(SafeRedirectTarget(returnUrl));
         }).AllowAnonymous().RequireRateLimiting("account");
 
         app.MapPost("/account/logout", async (HttpContext context, IAntiforgery antiforgery) =>
@@ -93,10 +95,23 @@ public static class AccountEndpoints
     private static bool IsLoopback(HttpContext context) =>
         context.Connection.RemoteIpAddress is { } address && IPAddress.IsLoopback(address);
 
-    private static string AccountPage(string? error, bool enrollment, string? token)
+    /// <summary>Only local paths may be used as a post-login target; anything else
+    /// (empty, absolute, or protocol-relative URLs) falls back to the home page so
+    /// the redirect can never leave the app.</summary>
+    private static string SafeRedirectTarget(string? value) =>
+        value is { } target && IsLocalReturnUrl(target) ? target : "/";
+
+    private static bool IsLocalReturnUrl(string value) =>
+        !string.IsNullOrWhiteSpace(value) && value.StartsWith('/') &&
+        !value.StartsWith("//", StringComparison.Ordinal) && !value.StartsWith("/\\", StringComparison.Ordinal);
+
+    private static string AccountPage(string? error, bool enrollment, string? token, string? returnUrl = null)
     {
         var encodedError = error is null ? string.Empty : $"<p class=\"error\">{HtmlEncoder.Default.Encode(error)}</p>";
         var encodedToken = HtmlEncoder.Default.Encode(token ?? string.Empty);
+        var returnField = IsLocalReturnUrl(returnUrl ?? string.Empty)
+            ? $"<input type=\"hidden\" name=\"returnUrl\" value=\"{HtmlEncoder.Default.Encode(returnUrl!)}\">"
+            : string.Empty;
         var action = enrollment ? "/account/enroll" : "/account/login";
         var title = enrollment ? "Create your owner password" : "Sign in to your server";
         var fields = enrollment
@@ -116,7 +131,7 @@ public static class AccountEndpoints
             </style></head><body><main><div class="eyebrow">Personal Server Manager</div><h1>{{title}}</h1>
             {{(enrollment ? "<p>This one-time setup is available only from the manager PC.</p>" : "<p>Local access · Owner account</p>")}}
             {{(encodedError.Length == 0 ? "" : encodedError)}}
-            <form method="post" action="{{action}}"><input type="hidden" name="__RequestVerificationToken" value="{{encodedToken}}">
+            <form method="post" action="{{action}}"><input type="hidden" name="__RequestVerificationToken" value="{{encodedToken}}">{{returnField}}
             <label>Password<input name="password" type="password" autocomplete="{{(enrollment ? "new-password" : "current-password")}}" required></label>{{fields}}
             <button type="submit">{{submit}}</button></form></main></body></html>
             """;
