@@ -46,6 +46,35 @@ public static class NoteReader
         .Use<NoteSyntaxExtension>()
         .Build();
 
+    private static readonly Regex SynopsisFencePattern = new(@"(?m)^[ \t]*'''[ \t]*(?:\r?\n|$)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// Turns <c>'''</c>-fenced synopsis blocks (vault convention for blurbs and caption frames) into
+    /// styled <c>div.synopsis</c> blocks, rendering the inner markdown so emphasis and links work.
+    /// </summary>
+    private static string WrapSynopsisBlocks(string text)
+    {
+        var document = Markdown.Parse(text, Pipeline);
+        var protectedBlocks = document.Descendants<Block>()
+            .Where(block => block is CodeBlock or YamlFrontMatterBlock).ToList();
+        var fences = SynopsisFencePattern.Matches(text).Cast<Match>()
+            .Where(match => !protectedBlocks.Any(block => match.Index >= block.Span.Start && match.Index <= block.Span.End))
+            .ToList();
+        var result = new StringBuilder(text.Length);
+        var position = 0;
+        for (var i = 0; i + 1 < fences.Count; i += 2)
+        {
+            var opening = fences[i];
+            var closing = fences[i + 1];
+            result.Append(text, position, opening.Index - position);
+            var innerStart = opening.Index + opening.Length;
+            var inner = Markdown.Parse(text[innerStart..closing.Index], Pipeline);
+            result.Append("\n<div class=\"synopsis\">\n").Append(Render(inner.ToList())).Append("\n</div>\n\n");
+            position = closing.Index + closing.Length;
+        }
+        return result.Append(text, position, text.Length - position).ToString();
+    }
+
     public static async Task<string?> RenderPageAsync(LocalLibraryInstance instance, string noteId,
         HydrusInstance? hydrus, StashInstance? stash, CancellationToken cancellationToken = default)
     {
@@ -57,7 +86,7 @@ public static class NoteReader
         if (text is null) return null;
 
         var context = new Context(instance, vault, hydrus, stash);
-        var document = Markdown.Parse(text, Pipeline);
+        var document = Markdown.Parse(WrapSynopsisBlocks(text), Pipeline);
         await PrepareAsync(document, notePath, context, 0, [notePath], cancellationToken);
         var body = Sanitize(Render(document.ToList()), notePath, context);
         var headings = document.Descendants<HeadingBlock>().Where(heading => heading.Level <= 4)
@@ -762,6 +791,8 @@ public static class NoteReader
         table { border-collapse: collapse; display: block; overflow: auto; } td, th { border: 1px solid var(--line); padding: .3rem .6rem; }
         img { max-width: 100%; height: auto; }
         blockquote { margin-left: 0; padding-left: 1rem; border-left: 3px solid var(--line); color: var(--muted); }
+        .synopsis { margin: 1rem 0; padding: .75rem 1rem; border-left: 3px solid var(--line); background: var(--soft); border-radius: .3rem; color: var(--muted); }
+        .synopsis p { margin: 0; } .synopsis p + p { margin-top: .6rem; }
         .task-list-item { list-style: none; } .task-list-item input { margin: 0 .4rem 0 -1.3rem; }
         .wikilink.missing { color: var(--muted); text-decoration: underline dotted; cursor: help; }
         .media-ref { display: inline-flex; flex-direction: column; vertical-align: top; max-width: min(100%, 22rem); margin: .25rem; }

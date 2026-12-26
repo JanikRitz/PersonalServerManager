@@ -192,4 +192,101 @@ public sealed class NoteReaderTests
             Directory.Delete(root, true);
         }
     }
+
+    [Fact]
+    public async Task RendersTripleQuoteSynopsisBlocksAsStyledDivs()
+    {
+        var root = Directory.CreateTempSubdirectory("psm-synopsis-").FullName;
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "story.md"), """
+                # Story
+
+                '''
+                A *blurb* with [a link](Other.md) and https://example.com autolinked.
+
+                Second paragraph inside the fence.
+                '''
+
+                ## Content
+
+                Body text stays outside the synopsis.
+                """);
+            await File.WriteAllTextAsync(Path.Combine(root, "Other.md"), "# Other\n\nTarget\n");
+            var instanceId = Guid.NewGuid();
+            var instance = new LocalLibraryInstance(instanceId, "Vault", root, LocalLibraryKind.Notes);
+
+            var html = await NoteReader.RenderPageAsync(instance, Id("story.md"), null, null);
+
+            Assert.NotNull(html);
+            Assert.DoesNotContain("'''", html);
+            Assert.Contains("<div class=\"synopsis\">", html);
+            Assert.Contains("<em>blurb</em>", html);
+            Assert.Contains($"href=\"/libraries/{instanceId:D}/read/{Id("Other.md")}\"", html);
+            Assert.Contains("<p>Second paragraph inside the fence.</p>", html);
+            Assert.Contains("Body text stays outside the synopsis.", html);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public async Task SynopsisFencesRespectMarkdownContextAndLineEndings(string newline)
+    {
+        var root = Directory.CreateTempSubdirectory("psm-synopsis-").FullName;
+        try
+        {
+            var text = """
+                ---
+                title: Context fixture
+                description: |
+                  '''
+                  yaml text
+                  '''
+                ---
+
+                ```text
+                '''
+                code text
+                '''
+                ```
+
+                  '''
+                  '''
+                ## After empty synopsis
+
+                '''
+                *synopsis text*
+                '''
+                ## After synopsis
+
+                '''
+                unclosed text
+                """.Replace("\r\n", "\n").Replace("\n", newline);
+            await File.WriteAllTextAsync(Path.Combine(root, "story.md"), text);
+            var instance = new LocalLibraryInstance(Guid.NewGuid(), "Vault", root, LocalLibraryKind.Notes);
+
+            var html = await NoteReader.RenderPageAsync(instance, Id("story.md"), null, null);
+
+            Assert.NotNull(html);
+            Assert.Contains("<title>Context fixture</title>", html);
+            Assert.Contains("yaml text", html);
+            Assert.Contains("code text", html);
+            Assert.Contains("<code class=\"language-text\">'''", html);
+            Assert.Equal(2, html.Split("<div class=\"synopsis\">").Length - 1);
+            Assert.Contains("<em>synopsis text</em>", html);
+            Assert.Contains("id=\"after-empty-synopsis\"", html);
+            Assert.Contains("id=\"after-synopsis\"", html);
+            Assert.Contains("unclosed text", html);
+            Assert.Contains("'''", html);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
 }
