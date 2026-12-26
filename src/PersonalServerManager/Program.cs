@@ -44,7 +44,10 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
         options.LoginPath = "/account";
         options.SlidingExpiration = true;
-        options.ExpireTimeSpan = TimeSpan.FromHours(8);
+        // A home-server cookie, not a banking session: 30 days with sliding
+        // expiration keeps phones and the app browser signed in across days
+        // instead of asking for the password every morning (was 8h).
+        options.ExpireTimeSpan = TimeSpan.FromDays(30);
     });
 builder.Services.AddAuthorization();
 builder.Services.AddAntiforgery();
