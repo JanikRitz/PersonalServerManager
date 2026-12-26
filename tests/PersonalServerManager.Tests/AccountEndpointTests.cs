@@ -42,6 +42,7 @@ public sealed class AccountEndpointTests
     private static async Task<WebApplication> StartAppAsync(IAdminCredentialStore store)
     {
         var builder = WebApplication.CreateBuilder();
+        builder.Environment.EnvironmentName = "Development";
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -60,6 +61,7 @@ public sealed class AccountEndpointTests
             })));
         builder.Services.AddSingleton(store);
         builder.Services.AddSingleton<IPasswordHasher<string>, PasswordHasher<string>>();
+        builder.Services.AddSingleton(_ => new AutoLoginTokens(Path.Combine(Path.GetTempPath(), "psm-tests-" + Guid.NewGuid().ToString("N"))));
         var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
@@ -278,5 +280,62 @@ public sealed class AccountEndpointTests
         var html = await response.Content.ReadAsStringAsync();
         Assert.Contains("was stale", html);
         Assert.Contains("name=\"returnUrl\" value=\"/backends\"", html);
+    }
+
+    [Fact]
+    public async Task PermanentLoginLinkSignsInWithoutTypingThePassword()
+    {
+        await using var app = await StartAppAsync(new FakeCredentialStore(
+            new PasswordHasher<string>().HashPassword("PersonalServerManager", Password)));
+        using var http = ClientFor(app);
+
+        var page = await http.GetStringAsync("/account?ReturnUrl=%2Fbackends");
+        var token = ExtractAntiforgeryToken(page);
+        var login = new FormUrlEncodedContent(new[]
+        {
+            new KeyValuePair<string, string>("__RequestVerificationToken", token),
+            new KeyValuePair<string, string>("returnUrl", "/backends"),
+            new KeyValuePair<string, string>("password", Password)
+        });
+        await http.PostAsync("/account/login", login);
+
+        // Fetch the permanent link from the signed-in browser…
+        var linkPage = await http.GetStringAsync("/account/autologin-link");
+        var match = Regex.Match(linkPage, "[?&]k=([^\"&<]+)");
+        Assert.True(match.Success, "The autologin page must expose a signed token.");
+
+        // …and replay it from a jar-less client: signs in, lands on the target.
+        using var stranger = new HttpClient(new HttpClientHandler { UseCookies = true, AllowAutoRedirect = false })
+        {
+            BaseAddress = new Uri(app.Services.GetRequiredService<IServer>()
+                .Features.Get<IServerAddressesFeature>()!.Addresses.Single())
+        };
+        var replay = await stranger.GetAsync($"/account/login?k={match.Groups[1].Value}&to=/protected");
+
+        Assert.Equal(HttpStatusCode.Redirect, replay.StatusCode);
+        Assert.Equal("/protected", LocationPath(replay.Headers));
+        using var destination = await stranger.GetAsync("/protected");
+        Assert.Equal(HttpStatusCode.OK, destination.StatusCode);
+    }
+
+    [Fact]
+    public async Task PermanentLoginLinkRejectsUnknownTokens()
+    {
+        await using var app = await StartAppAsync(new FakeCredentialStore(
+            new PasswordHasher<string>().HashPassword("PersonalServerManager", Password)));
+        using var http = ClientFor(app);
+
+        var response = await http.GetAsync("/account/login?k=***");
+
+        if (response.StatusCode == HttpStatusCode.InternalServerError)
+        {
+            Assert.Fail("GET /account/login threw: " + await response.Content.ReadAsStringAsync());
+        }
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/account", LocationPath(response.Headers));
+        using var destination = await http.GetAsync("/protected");
+        Assert.Equal(HttpStatusCode.Redirect, destination.StatusCode);
+        Assert.Equal("/account?ReturnUrl=%2Fprotected", LocationPath(destination.Headers));
     }
 }

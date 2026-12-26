@@ -78,6 +78,7 @@ builder.Services.AddSingleton<IStashInstanceStore>(services => new JsonStashInst
 builder.Services.AddSingleton<IAdminCredentialStore>(services => new JsonAdminCredentialStore(
     Path.Combine(dataDirectory, "owner-password.dat"),
     services.GetRequiredService<IDataProtectionProvider>().CreateProtector("OwnerPasswordHash.v1")));
+builder.Services.AddSingleton(_ => new AutoLoginTokens(dataDirectory));
 builder.Services.AddHttpClient<IStashGraphQlClient, StashGraphQlClient>(client =>
     client.Timeout = Timeout.InfiniteTimeSpan);
 builder.Services.AddSingleton<StashJobState>();

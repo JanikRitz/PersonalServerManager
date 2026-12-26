@@ -73,6 +73,39 @@ public static class AccountEndpoints
             return Results.Redirect(SafeRedirectTarget(returnUrl));
         }).AllowAnonymous().RequireRateLimiting("account");
 
+        // The permanent login link: a signed token in the URL replays the sign-in
+        // from browsers whose cookie jar is per-session (the Hermes Android app's
+        // built-in browser asks for the password on every open otherwise).
+        app.MapGet("/account/login", async (HttpContext context, AutoLoginTokens autoLogin, string? k, string? to) =>
+        {
+            if (!string.IsNullOrEmpty(k) && await autoLogin.VerifyAsync(k, context.RequestAborted))
+            {
+                await SignInAsync(context);
+                return Results.Redirect(SafeRedirectTarget(to));
+            }
+
+            var target = IsLocalReturnUrl(to ?? string.Empty) ? $"?ReturnUrl={Uri.EscapeDataString(to!)}" : string.Empty;
+            return Results.Redirect($"/account{target}");
+        }).AllowAnonymous();
+
+        // Show the permanent link from any already-signed-in browser.
+        app.MapGet("/account/autologin-link", async (HttpContext context, AutoLoginTokens autoLogin) =>
+        {
+            var token = await autoLogin.MakeTokenAsync(context.RequestAborted);
+            var link = $"{context.Request.Scheme}://{context.Request.Host}/account/login?k={Uri.EscapeDataString(token)}";
+            return Results.Content(
+                $"""
+                <!doctype html>
+                <html lang="en"><head><meta charset="utf-8"><title>Permanent login link</title></head>
+                <body style="font:16px/1.5 Georgia,serif;margin:40px auto;max-width:560px">
+                <h1>Permanent login link</h1>
+                <p>Bookmark or open this link to sign in without a password — for browsers whose
+                cookie jar is per-session (e.g. the Hermes Android app's built-in browser):</p>
+                <p><a href="{link}">{link}</a></p>
+                </body></html>
+                """, "text/html");
+        }).RequireAuthorization();
+
         app.MapPost("/account/login", async (HttpContext context, IAntiforgery antiforgery, IAdminCredentialStore credentials, IPasswordHasher<string> hasher) =>
         {
             var form = await context.Request.ReadFormAsync(context.RequestAborted);
