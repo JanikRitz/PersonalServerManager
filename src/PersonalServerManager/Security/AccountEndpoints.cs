@@ -32,16 +32,30 @@ public static class AccountEndpoints
 
         app.MapPost("/account/enroll", async (HttpContext context, IAntiforgery antiforgery, IAdminCredentialStore credentials, IPasswordHasher<string> hasher) =>
         {
-            await antiforgery.ValidateRequestAsync(context);
+            var form = await context.Request.ReadFormAsync(context.RequestAborted);
+            var returnUrl = form["returnUrl"].ToString();
+            if (context.User.Identity?.IsAuthenticated == true)
+            {
+                return Results.Redirect(SafeRedirectTarget(returnUrl));
+            }
+
             if (!IsLoopback(context))
             {
                 return Results.StatusCode((int)HttpStatusCode.Forbidden);
             }
 
-            var form = await context.Request.ReadFormAsync(context.RequestAborted);
+            try
+            {
+                await antiforgery.ValidateRequestAsync(context);
+            }
+            catch (AntiforgeryValidationException)
+            {
+                return Results.Content(AccountPage("This form was stale — your sign-in state changed while it was open. Please submit it again.", false,
+                    antiforgery.GetAndStoreTokens(context).RequestToken, returnUrl), "text/html", statusCode: (int)HttpStatusCode.BadRequest);
+            }
+
             var password = form["password"].ToString();
             var confirmation = form["confirmation"].ToString();
-            var returnUrl = form["returnUrl"].ToString();
             if (password.Length < 14 || !string.Equals(password, confirmation, StringComparison.Ordinal))
             {
                 return Results.Content(AccountPage("Use a password of at least 14 characters and enter it the same way twice.", true,
@@ -61,11 +75,30 @@ public static class AccountEndpoints
 
         app.MapPost("/account/login", async (HttpContext context, IAntiforgery antiforgery, IAdminCredentialStore credentials, IPasswordHasher<string> hasher) =>
         {
-            await antiforgery.ValidateRequestAsync(context);
             var form = await context.Request.ReadFormAsync(context.RequestAborted);
+            var returnUrl = form["returnUrl"].ToString();
+
+            // A login form can outlive the sign-in it was rendered for (stale tab, form
+            // resubmit, second open after the cookie stuck). When the cookie already
+            // authenticates, skip the token check and go straight to the target instead
+            // of failing on the old, anonymous-user token.
+            if (context.User.Identity?.IsAuthenticated == true)
+            {
+                return Results.Redirect(SafeRedirectTarget(returnUrl));
+            }
+
+            try
+            {
+                await antiforgery.ValidateRequestAsync(context);
+            }
+            catch (AntiforgeryValidationException)
+            {
+                return Results.Content(AccountPage("This form was stale — your sign-in state changed while it was open. Please sign in again.", false,
+                    antiforgery.GetAndStoreTokens(context).RequestToken, returnUrl), "text/html", statusCode: (int)HttpStatusCode.BadRequest);
+            }
+
             var storedHash = await credentials.GetPasswordHashAsync(context.RequestAborted);
             var password = form["password"].ToString();
-            var returnUrl = form["returnUrl"].ToString();
             if (storedHash is null || hasher.VerifyHashedPassword("PersonalServerManager", storedHash, password) == PasswordVerificationResult.Failed)
             {
                 return Results.Content(AccountPage("The password was not accepted.", false,
@@ -78,7 +111,16 @@ public static class AccountEndpoints
 
         app.MapPost("/account/logout", async (HttpContext context, IAntiforgery antiforgery) =>
         {
-            await antiforgery.ValidateRequestAsync(context);
+            // A stale logout form must not crash: just send the user to the sign-in page.
+            try
+            {
+                await antiforgery.ValidateRequestAsync(context);
+            }
+            catch (AntiforgeryValidationException)
+            {
+                return Results.Redirect("/account");
+            }
+
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return Results.Redirect("/account");
         }).RequireAuthorization();

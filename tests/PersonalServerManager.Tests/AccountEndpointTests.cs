@@ -231,4 +231,52 @@ public sealed class AccountEndpointTests
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Equal("/llm/instances", LocationPath(response.Headers));
     }
+
+    [Fact]
+    public async Task ResubmittedLoginFormWithAnExistingCookieGoesStraightToTheTarget()
+    {
+        await using var app = await StartAppAsync(new FakeCredentialStore(
+            new PasswordHasher<string>().HashPassword("PersonalServerManager", Password)));
+        using var http = ClientFor(app);
+
+        var page = await http.GetStringAsync("/account?ReturnUrl=%2Fbackends");
+        var token = ExtractAntiforgeryToken(page);
+        var login = new FormUrlEncodedContent(new[]
+        {
+            new KeyValuePair<string, string>("__RequestVerificationToken", token),
+            new KeyValuePair<string, string>("returnUrl", "/backends"),
+            new KeyValuePair<string, string>("password", Password)
+        });
+        var first = await http.PostAsync("/account/login", login);
+        Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+
+        // The same form is resubmitted while the cookie already authenticates
+        // (stale tab / second open): its anonymous-user token no longer matches
+        // the current user, so validation must not crash the request.
+        var resubmit = await http.PostAsync("/account/login", login);
+
+        Assert.Equal(HttpStatusCode.Redirect, resubmit.StatusCode);
+        Assert.Equal("/backends", LocationPath(resubmit.Headers));
+    }
+
+    [Fact]
+    public async Task StaleLoginFormRerendersInsteadOfCrashing()
+    {
+        await using var app = await StartAppAsync(new FakeCredentialStore(
+            new PasswordHasher<string>().HashPassword("PersonalServerManager", Password)));
+        using var http = ClientFor(app);
+
+        var login = new FormUrlEncodedContent(new[]
+        {
+            new KeyValuePair<string, string>("__RequestVerificationToken", "stale-token"),
+            new KeyValuePair<string, string>("returnUrl", "/backends"),
+            new KeyValuePair<string, string>("password", Password)
+        });
+        var response = await http.PostAsync("/account/login", login);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("was stale", html);
+        Assert.Contains("name=\"returnUrl\" value=\"/backends\"", html);
+    }
 }
