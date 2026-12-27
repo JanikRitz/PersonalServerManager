@@ -1,7 +1,11 @@
 @{
-    var icon = SourceIcon.Resolve(Custom, DefaultMaterialName);
+    var icon = SourceIcon.Resolve(Custom, DefaultIcon);
 }
-@if (icon.IsMaterial)
+@if (icon.Kind == SourceIconKind.Image)
+{
+    <img class="source-tile-icon source-tile-img" src="@icon.Value" alt="" aria-hidden="true" loading="lazy" />
+}
+else if (icon.Kind == SourceIconKind.Material)
 {
     <MudIcon Icon="@icon.Value" Class="source-tile-icon" aria-hidden="true" />
 }
@@ -12,5 +16,5 @@ else
 
 @code {
     [Parameter] public string? Custom { get; set; }
-    [Parameter, EditorRequired] public string DefaultMaterialName { get; set; } = "";
+    [Parameter, EditorRequired] public string DefaultIcon { get; set; } = "";
 }

@@ -1,9 +1,12 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using MudBlazor;
 
 namespace PersonalServerManager;
 
-public readonly record struct SourceIconDescriptor(bool IsMaterial, string Value);
+public enum SourceIconKind { Image, Material, Text }
+
+public readonly record struct SourceIconDescriptor(SourceIconKind Kind, string Value);
 
 public static class SourceIcon
 {
@@ -17,13 +20,22 @@ public static class SourceIcon
         .GroupBy(icon => icon.Name, StringComparer.OrdinalIgnoreCase)
         .ToDictionary(group => group.Key, group => group.First().Value, StringComparer.OrdinalIgnoreCase);
 
-    public static SourceIconDescriptor Resolve(string? custom, string defaultMaterialName)
+    public static SourceIconDescriptor Resolve(string? custom, string defaultIcon)
     {
-        var value = string.IsNullOrWhiteSpace(custom) ? defaultMaterialName : custom.Trim();
+        if (string.IsNullOrWhiteSpace(custom))
+            return new SourceIconDescriptor(SourceIconKind.Image, defaultIcon);
+
+        if (custom.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || custom.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            || custom.StartsWith("/", StringComparison.Ordinal)
+            || Regex.IsMatch(custom, @"^[^\\/]+\.(svg|png|ico|jpg|jpeg|webp)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            return new SourceIconDescriptor(SourceIconKind.Image, custom);
+
+        var value = custom.Trim();
         const string prefix = "Material.Outlined.";
         var name = value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? value[prefix.Length..] : value;
         return MaterialIcons.TryGetValue(name, out var icon)
-            ? new SourceIconDescriptor(true, icon)
-            : new SourceIconDescriptor(false, string.IsNullOrWhiteSpace(custom) ? value : custom);
+            ? new SourceIconDescriptor(SourceIconKind.Material, icon)
+            : new SourceIconDescriptor(SourceIconKind.Text, custom);
     }
 }

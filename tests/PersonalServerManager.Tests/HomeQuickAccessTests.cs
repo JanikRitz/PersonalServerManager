@@ -28,6 +28,7 @@ public sealed class HomeQuickAccessTests
             var stashId = Guid.NewGuid();
             var materialStashId = Guid.NewGuid();
             var emojiStashId = Guid.NewGuid();
+            var imageStashId = Guid.NewGuid();
             var swarmId = Guid.NewGuid();
             var calibreId = Guid.NewGuid();
             var comicId = Guid.NewGuid();
@@ -46,7 +47,9 @@ public sealed class HomeQuickAccessTests
                 new StashInstance(materialStashId, "Material Icon Stash", new Uri("https://material.example/graphql"),
                     new Uri("https://material.example/"), null) { Icon = "Favorite" },
                 new StashInstance(emojiStashId, "Emoji Icon Stash", new Uri("https://emoji.example/graphql"),
-                    new Uri("https://emoji.example/"), null) { Icon = "🎬" }
+                    new Uri("https://emoji.example/"), null) { Icon = "🎬" },
+                new StashInstance(imageStashId, "Image Icon Stash", new Uri("https://image.example/graphql"),
+                    new Uri("https://image.example/"), null) { Icon = "/icons/custom-stash.png" }
             ]);
             var swarmStore = new FixtureSwarmStore(
             [
@@ -89,9 +92,21 @@ public sealed class HomeQuickAccessTests
             Assert.Contains("href=\"https://stash.example/\"", html);
             Assert.Contains("aria-label=\"Open Stash: Material Icon Stash\"", html);
             Assert.Contains("aria-label=\"Open Stash: Emoji Icon Stash\"", html);
-            Assert.Contains(SourceIcon.Resolve(null, "Movie").Value, html);
-            Assert.Contains(SourceIcon.Resolve("Favorite", "Movie").Value, html);
+            Assert.Contains("src=\"/icons/stash.png\"", html);
+            Assert.Contains("src=\"/icons/swarmui.ico\"", html);
+            Assert.Contains("src=\"/icons/calibre.svg\"", html);
+            Assert.Contains("src=\"/icons/comic.ico\"", html);
+            Assert.Contains("src=\"/icons/randomplot.ico\"", html);
+            Assert.Contains("src=\"/icons/custom-stash.png\"", html);
+            Assert.Contains(SourceIcon.Resolve("Favorite", "/icons/stash.png").Value, html);
             Assert.Contains(System.Text.Encodings.Web.HtmlEncoder.Default.Encode("🎬"), html);
+            Assert.Matches("(?s)aria-label=\"Open Stash: Managed Stash\"[^>]*>\\s*<img[^>]*src=\"/icons/stash.png\"[^>]*>\\s*<span[^>]*>Managed Stash</span>", html);
+            Assert.Matches("(?s)aria-label=\"Open Stash: Material Icon Stash\"[^>]*>\\s*<svg[^>]*>.*?</svg>\\s*<span[^>]*>Material Icon Stash</span>", html);
+            Assert.Contains(">Managed Stash</span>", html);
+            Assert.Contains(">LAN Swarm</span>", html);
+            Assert.Contains(">Books</span>", html);
+            Assert.Contains(">Managed Comics</span>", html);
+            Assert.Contains(">Managed Random Plot</span>", html);
             Assert.Contains("aria-label=\"Open SwarmUI: LAN Swarm\"", html);
             Assert.Contains("href=\"http://manager.example:7801/\"", html);
             Assert.Contains("aria-label=\"Open Calibre: Books\"", html);

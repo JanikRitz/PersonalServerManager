@@ -45,6 +45,7 @@ h3 { margin: 0; font: 18px/1.3 Georgia, serif; overflow-wrap: anywhere; }
 .tile-preview { display: flex; flex: 0 0 120px; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 120px; min-height: 112px; padding: 14px 10px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--muted); }
 .tile-preview-icon { display: grid; width: 48px; height: 48px; place-items: center; overflow: hidden; font-size: 48px; line-height: 48px; }
 .tile-preview-icon ::deep .mud-icon-root { width: 48px; height: 48px; font-size: 48px; }
+.tile-preview-icon ::deep .source-tile-img { width: 48px; height: 48px; object-fit: contain; }
 .tile-preview-name { display: block; width: 100%; overflow: hidden; color: var(--ink); font-size: 12px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
 .tile-fields { display: grid; flex: 1; min-width: 0; gap: 4px; }
 .tile-fields strong { overflow-wrap: anywhere; }

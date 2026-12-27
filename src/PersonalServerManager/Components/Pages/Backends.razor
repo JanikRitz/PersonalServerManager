@@ -128,7 +128,7 @@
             <section class="landing-tiles" aria-labelledby="landing-tiles-heading">
                 <div class="landing-tiles-heading">
                     <h2 id="landing-tiles-heading">Landing page tiles</h2>
-                    <p>Enter a Material icon name or text such as an emoji. Leave it blank to use the default.</p>
+                    <p>Leave blank for the application's own logo; enter a Material icon name, an emoji, or an image URL/path.</p>
                 </div>
                 @foreach (var error in _tileLoadErrors.Values)
                 {
@@ -150,19 +150,11 @@
                         @foreach (var tile in LandingTiles())
                         {
                             var draft = GetTileDraft(tile);
-                            var icon = SourceIcon.Resolve(draft.Value, tile.DefaultIcon);
                             var inputId = $"tile-icon-{tile.Type.Replace(" ", "-")}-{tile.Id:N}";
                             <form class="tile-editor" @key="(tile.Type, tile.Id)" @onsubmit="() => SaveTileIconAsync(tile, draft)" @onsubmit:preventDefault="true">
                                 <span class="tile-preview" aria-hidden="true">
                                     <span class="tile-preview-icon">
-                                        @if (icon.IsMaterial)
-                                        {
-                                            <MudIcon Icon="@icon.Value" />
-                                        }
-                                        else
-                                        {
-                                            @icon.Value
-                                        }
+                                        <SourceIconView Custom="@draft.Value" DefaultIcon="@tile.DefaultIcon" />
                                     </span>
                                     <span class="tile-preview-name" title="@tile.Name">@tile.Name</span>
                                 </span>
@@ -280,13 +272,13 @@
     }
 
     private IEnumerable<LandingTile> LandingTiles() =>
-        _instances.Select(item => new LandingTile("Stash", item.Id, item.Name, "Movie", item.Icon))
-            .Concat(_swarmInstances.Select(item => new LandingTile("SwarmUI", item.Id, item.Name, "Brush", item.Icon)))
+        _instances.Select(item => new LandingTile("Stash", item.Id, item.Name, "/icons/stash.png", item.Icon))
+            .Concat(_swarmInstances.Select(item => new LandingTile("SwarmUI", item.Id, item.Name, "/icons/swarmui.ico", item.Icon)))
             .Concat(_localLibraries.Where(item => item.IsCalibre && (item.IsManaged || item.ContentServerUrl is not null))
-                .Select(item => new LandingTile("Calibre", item.Id, item.Name, "MenuBook", item.Icon)))
+                .Select(item => new LandingTile("Calibre", item.Id, item.Name, "/icons/calibre.svg", item.Icon)))
             .Concat(_comicCompanions.Where(item => item.EffectiveBrowserUrl is not null)
-                .Select(item => new LandingTile("Comic Companion", item.Id, item.Name, "AutoStories", item.Icon)))
-            .Concat(_randomPlotInstances.Select(item => new LandingTile("Random Plot Generator", item.Id, item.Name, "Casino", item.Icon)));
+                .Select(item => new LandingTile("Comic Companion", item.Id, item.Name, "/icons/comic.ico", item.Icon)))
+            .Concat(_randomPlotInstances.Select(item => new LandingTile("Random Plot Generator", item.Id, item.Name, "/icons/randomplot.ico", item.Icon)));
 
     private TileDraft GetTileDraft(LandingTile tile)
     {
