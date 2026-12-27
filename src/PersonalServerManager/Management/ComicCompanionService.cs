@@ -20,6 +20,7 @@ public sealed record ComicCompanionSettings(
 {
     public Guid Id { get; init; }
     public string Name { get; init; } = "Comic Companion";
+    public string? Icon { get; init; }
 
     [JsonIgnore]
     public bool IsManaged => InstallationFolder is not null;
@@ -75,17 +76,17 @@ public sealed class ComicCompanionService(string settingsPath, ILogger<ComicComp
         try
         {
             ReapExitedProcess(settings.Id);
-            if (_owned.ContainsKey(settings.Id))
-                throw new InvalidDataException("Stop the PSM-owned process before changing Comic Companion settings.");
-
             var instances = await ReadSettingsAsync(cancellationToken);
             var index = instances.FindIndex(instance => instance.Id == settings.Id);
             if (requireExisting && index < 0)
                 throw new InvalidDataException("The Comic Companion instance no longer exists.");
+            var iconOnlyChange = index >= 0 && instances[index] with { Icon = settings.Icon } == settings;
+            if (_owned.ContainsKey(settings.Id) && !iconOnlyChange)
+                throw new InvalidDataException("Stop the PSM-owned process before changing Comic Companion settings.");
             if (index < 0) instances.Add(settings);
             else instances[index] = settings;
             await WriteSettingsAsync(instances, cancellationToken);
-            _statuses.TryRemove(settings.Id, out _);
+            if (!iconOnlyChange) _statuses.TryRemove(settings.Id, out _);
             return settings;
         }
         finally { _gate.Release(); }

@@ -23,7 +23,8 @@ public sealed class JsonStashInstanceStore(string filePath, IDataProtector prote
                     item.ProtectedApiKey is null ? null : protector.Unprotect(item.ProtectedApiKey),
                     item.InstallationFolder, item.Port, item.StartWithApp)
                 {
-                    JobSettings = item.JobSettings ?? new()
+                    JobSettings = item.JobSettings ?? new(),
+                    Icon = item.Icon
                 })
                 .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
@@ -59,7 +60,7 @@ public sealed class JsonStashInstanceStore(string filePath, IDataProtector prote
                 instance.Name,
                 instance.GraphQlEndpoint.AbsoluteUri,
                 instance.WebUiUrl.AbsoluteUri,
-                apiKey, instance.InstallationFolder, instance.Port, instance.StartWithApp, instance.JobSettings);
+                apiKey, instance.InstallationFolder, instance.Port, instance.StartWithApp, instance.JobSettings, instance.Icon);
 
             if (existing < 0)
             {
@@ -147,5 +148,6 @@ public sealed class JsonStashInstanceStore(string filePath, IDataProtector prote
         string? InstallationFolder = null,
         int Port = 9999,
         bool StartWithApp = false,
-        StashJobSettings? JobSettings = null);
+        StashJobSettings? JobSettings = null,
+        string? Icon = null);
 }

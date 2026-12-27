@@ -262,6 +262,28 @@ public sealed class ComicCompanionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RunningInstanceAllowsIconChangesButNotOtherSettings()
+    {
+        File.WriteAllText(Path.Combine(_folder, "HydrusComicCompanion.csproj"), "");
+        using var service = new ComicCompanionService(Path.Combine(_folder, "comic-companion.json"),
+            NullLogger<ComicCompanionService>.Instance, _ => StandInProcess(), StopStandInAsync);
+        var settings = await service.SaveSettingsAsync(new(new($"http://127.0.0.1:{FreePort()}"), InstallationFolder: _folder));
+        try
+        {
+            await service.StartInstanceAsync(settings.Id);
+            Assert.True(service.GetStatus(settings.Id).IsRunning);
+            await service.SaveSettingsAsync(settings with { Icon = "Star" });
+            Assert.Equal("Star", Assert.Single(await service.GetAllAsync()).Icon);
+            Assert.True(service.GetStatus(settings.Id).IsRunning);
+            await Assert.ThrowsAsync<InvalidDataException>(() => service.SaveSettingsAsync(settings with { Name = "Changed" }));
+        }
+        finally
+        {
+            await service.StopInstanceAsync(settings.Id);
+        }
+    }
+
+    [Fact]
     public async Task FailedStopPreservesConfigurationAndOwnedProcess()
     {
         File.WriteAllText(Path.Combine(_folder, "HydrusComicCompanion.csproj"), "");

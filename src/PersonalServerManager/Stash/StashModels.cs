@@ -25,6 +25,7 @@ public sealed record StashInstance(
     public bool IsManaged => !string.IsNullOrWhiteSpace(InstallationFolder);
 
     public StashJobSettings JobSettings { get; init; } = new();
+    public string? Icon { get; init; }
 
     public Uri BrowserUrl(Uri url) => IsManaged
         ? new Uri($"/managed/stash/{Id:D}{url.PathAndQuery}{url.Fragment}", UriKind.Relative)

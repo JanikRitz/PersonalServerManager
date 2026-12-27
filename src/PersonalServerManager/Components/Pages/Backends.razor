@@ -4,6 +4,7 @@
 @using PersonalServerManager.Hydrus
 @using PersonalServerManager.LocalLibraries
 @using PersonalServerManager.Management
+@using PersonalServerManager.RandomPlot
 @using PersonalServerManager.SwarmUI
 @implements IDisposable
 @inject IStashInstanceStore InstanceStore
@@ -11,6 +12,8 @@
 @inject IHydrusInstanceStore HydrusStore
 @inject ILocalLibraryStore LocalStore
 @inject ISwarmUIInstanceStore SwarmStore
+@inject IRandomPlotInstanceStore RandomPlotStore
+@inject ComicCompanionService ComicCompanion
 @inject ManagedBackendService ManagedBackends
 @inject IJSRuntime JavaScript
 
@@ -111,17 +114,75 @@
                 }
 
             <HydrusInstances Changed="ReloadHydrusAsync" />
-            <SwarmUIInstances Changed="ReloadSwarmAsync" />
-            <LocalLibraries FilterKind="LocalLibraryKind.Calibre" Changed="ReloadLocalAsync" />
-            <LocalLibraries FilterKind="LocalLibraryKind.Notes" Changed="ReloadLocalAsync" />
-            <ComicCompanionControls CountChanged="count => _comicInstanceCount = count" />
-            <RandomPlotInstances CountChanged="count => _randomPlotInstanceCount = count" />
+            <SwarmUIInstances @ref="_swarmEditor" Changed="ReloadSwarmAsync" />
+            <LocalLibraries @ref="_calibreEditor" FilterKind="LocalLibraryKind.Calibre" Changed="ReloadLocalAsync" />
+            <LocalLibraries @ref="_notesEditor" FilterKind="LocalLibraryKind.Notes" Changed="ReloadLocalAsync" />
+            <ComicCompanionControls @ref="_comicEditor" CountChanged="ReloadComicAsync" />
+            <RandomPlotInstances @ref="_randomPlotEditor" CountChanged="ReloadRandomPlotAsync" />
             <LlmInstances CountChanged="count => _llmInstanceCount = count" />
             @if (_selection.Type is null)
             {
                 <section class="backend-details empty-details" aria-label="Instance details"><p>Select an instance to view its details.</p></section>
             }
             </CascadingValue>
+            <section class="landing-tiles" aria-labelledby="landing-tiles-heading">
+                <div class="landing-tiles-heading">
+                    <h2 id="landing-tiles-heading">Landing page tiles</h2>
+                    <p>Enter a Material icon name or text such as an emoji. Leave it blank to use the default.</p>
+                </div>
+                @foreach (var error in _tileLoadErrors.Values)
+                {
+                    <div class="notice error-notice" role="alert">@error</div>
+                }
+                <datalist id="landing-icon-suggestions">
+                    @foreach (var name in IconSuggestions)
+                    {
+                        <option value="@name"></option>
+                    }
+                </datalist>
+                @if (!LandingTiles().Any())
+                {
+                    <p class="tiles-empty">No landing page shortcuts configured.</p>
+                }
+                else
+                {
+                    <div class="tiles-list">
+                        @foreach (var tile in LandingTiles())
+                        {
+                            var draft = GetTileDraft(tile);
+                            var icon = SourceIcon.Resolve(draft.Value, tile.DefaultIcon);
+                            var inputId = $"tile-icon-{tile.Type.Replace(" ", "-")}-{tile.Id:N}";
+                            <form class="tile-editor" @key="(tile.Type, tile.Id)" @onsubmit="() => SaveTileIconAsync(tile, draft)" @onsubmit:preventDefault="true">
+                                <span class="tile-preview" aria-hidden="true">
+                                    <span class="tile-preview-icon">
+                                        @if (icon.IsMaterial)
+                                        {
+                                            <MudIcon Icon="@icon.Value" />
+                                        }
+                                        else
+                                        {
+                                            @icon.Value
+                                        }
+                                    </span>
+                                    <span class="tile-preview-name" title="@tile.Name">@tile.Name</span>
+                                </span>
+                                <div class="tile-fields">
+                                    <strong>@tile.Name</strong><span class="tile-type">@tile.Type</span>
+                                    <label for="@inputId">Icon</label>
+                                    <div class="tile-input-row">
+                                        <input id="@inputId" list="landing-icon-suggestions" value="@draft.Value" @oninput="e => draft.Value = e.Value?.ToString() ?? string.Empty" @onblur="() => SaveTileIconAsync(tile, draft)" autocomplete="off" />
+                                        <button class="save-button" type="submit" disabled="@draft.Saving">Save</button>
+                                    </div>
+                                    @if (draft.Error is not null)
+                                    {
+                                        <p class="tile-error" role="alert">@draft.Error</p>
+                                    }
+                                </div>
+                            </form>
+                        }
+                    </div>
+                }
+            </section>
         </div>
     </main>
 
@@ -173,6 +234,19 @@
     private IReadOnlyList<StashInstance> _instances = [];
     private IReadOnlyList<HydrusInstance> _hydrusInstances = [];
     private IReadOnlyList<LocalLibraryInstance> _localLibraries = [];
+    private IReadOnlyList<SwarmUIInstance> _swarmInstances = [];
+    private IReadOnlyList<RandomPlotInstance> _randomPlotInstances = [];
+    private IReadOnlyList<ComicCompanionSettings> _comicCompanions = [];
+    private readonly Dictionary<(string Type, Guid Id), TileDraft> _tileDrafts = [];
+    private readonly Dictionary<string, string> _tileLoadErrors = [];
+    private static readonly string[] IconSuggestions =
+        ["Movie", "MenuBook", "Brush", "Casino", "AutoStories", "Photo", "Palette", "SmartToy",
+         "LibraryBooks", "VideoLibrary", "Image", "Star", "EmojiEvents", "SportsEsports", "MusicNote", "Restaurant", "🍜", "⭐"];
+    private SwarmUIInstances? _swarmEditor;
+    private LocalLibraries? _calibreEditor;
+    private LocalLibraries? _notesEditor;
+    private ComicCompanionControls? _comicEditor;
+    private RandomPlotInstances? _randomPlotEditor;
     private int _comicInstanceCount;
     private int _randomPlotInstanceCount;
     private int _llmInstanceCount;
@@ -196,6 +270,100 @@
     private bool _disposed;
     private bool _scrollToDetails;
 
+    private sealed record LandingTile(string Type, Guid Id, string Name, string DefaultIcon, string? Icon);
+    private sealed class TileDraft(string? icon)
+    {
+        public string Value { get; set; } = icon ?? string.Empty;
+        public string Saved { get; set; } = icon ?? string.Empty;
+        public string? Error { get; set; }
+        public bool Saving { get; set; }
+    }
+
+    private IEnumerable<LandingTile> LandingTiles() =>
+        _instances.Select(item => new LandingTile("Stash", item.Id, item.Name, "Movie", item.Icon))
+            .Concat(_swarmInstances.Select(item => new LandingTile("SwarmUI", item.Id, item.Name, "Brush", item.Icon)))
+            .Concat(_localLibraries.Where(item => item.IsCalibre && (item.IsManaged || item.ContentServerUrl is not null))
+                .Select(item => new LandingTile("Calibre", item.Id, item.Name, "MenuBook", item.Icon)))
+            .Concat(_comicCompanions.Where(item => item.EffectiveBrowserUrl is not null)
+                .Select(item => new LandingTile("Comic Companion", item.Id, item.Name, "AutoStories", item.Icon)))
+            .Concat(_randomPlotInstances.Select(item => new LandingTile("Random Plot Generator", item.Id, item.Name, "Casino", item.Icon)));
+
+    private TileDraft GetTileDraft(LandingTile tile)
+    {
+        var key = (tile.Type, tile.Id);
+        if (!_tileDrafts.TryGetValue(key, out var draft))
+            _tileDrafts[key] = draft = new TileDraft(tile.Icon);
+        else if (!draft.Saving && draft.Value == draft.Saved && draft.Error is null)
+            draft.Value = draft.Saved = tile.Icon ?? string.Empty;
+        return draft;
+    }
+
+    private async Task SaveTileIconAsync(LandingTile tile, TileDraft draft)
+    {
+        if (draft.Saving || _disposed || (draft.Value == draft.Saved && draft.Error is null)) return;
+        draft.Saving = true;
+        try
+        {
+            do
+            {
+                var input = draft.Value;
+                var value = string.IsNullOrWhiteSpace(input) ? string.Empty : input;
+                var icon = value.Length == 0 ? null : value;
+                switch (tile.Type)
+                {
+                    case "Stash":
+                        var stash = (await InstanceStore.GetAllAsync(_token)).FirstOrDefault(item => item.Id == tile.Id)
+                            ?? throw new InvalidDataException("This instance no longer exists.");
+                        stash = stash with { Icon = icon };
+                        await InstanceStore.UpdateAsync(stash, _token);
+                        _instances = _instances.Select(item => item.Id == tile.Id ? stash : item).ToArray();
+                        break;
+                    case "SwarmUI":
+                        var swarm = (await SwarmStore.GetAllAsync(_token)).FirstOrDefault(item => item.Id == tile.Id)
+                            ?? throw new InvalidDataException("This instance no longer exists.");
+                        swarm = swarm with { Icon = icon };
+                        await SwarmStore.UpdateAsync(swarm, _token);
+                        _swarmInstances = _swarmInstances.Select(item => item.Id == tile.Id ? swarm : item).ToArray();
+                        _swarmEditor?.UpdateIcon(tile.Id, icon);
+                        break;
+                    case "Calibre":
+                        var library = (await LocalStore.GetAllAsync(_token)).FirstOrDefault(item => item.Id == tile.Id)
+                            ?? throw new InvalidDataException("This instance no longer exists.");
+                        library = library with { Icon = icon };
+                        await LocalStore.UpdateAsync(library, _token);
+                        _localLibraries = _localLibraries.Select(item => item.Id == tile.Id ? library : item).ToArray();
+                        _calibreEditor?.UpdateIcon(tile.Id, icon);
+                        _notesEditor?.UpdateIcon(tile.Id, icon);
+                        break;
+                    case "Comic Companion":
+                        var comic = (await ComicCompanion.GetAllAsync(_token)).FirstOrDefault(item => item.Id == tile.Id)
+                            ?? throw new InvalidDataException("This instance no longer exists.");
+                        comic = await ComicCompanion.UpdateSettingsAsync(comic with { Icon = icon }, _token);
+                        _comicCompanions = _comicCompanions.Select(item => item.Id == tile.Id ? comic : item).ToArray();
+                        _comicEditor?.UpdateIcon(tile.Id, icon);
+                        break;
+                    case "Random Plot Generator":
+                        var random = (await RandomPlotStore.GetAllAsync(_token)).FirstOrDefault(item => item.Id == tile.Id)
+                            ?? throw new InvalidDataException("This instance no longer exists.");
+                        random = random with { Icon = icon };
+                        await RandomPlotStore.UpdateAsync(random, _token);
+                        _randomPlotInstances = _randomPlotInstances.Select(item => item.Id == tile.Id ? random : item).ToArray();
+                        _randomPlotEditor?.UpdateIcon(tile.Id, icon);
+                        break;
+                }
+                draft.Saved = value;
+                if (draft.Value == input) draft.Value = value;
+                draft.Error = null;
+            } while (draft.Value != draft.Saved);
+        }
+        catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
+        catch (Exception exception) when (IsConfigurationFailure(exception))
+        {
+            draft.Error = $"Icon was not saved: {exception.Message}";
+        }
+        finally { draft.Saving = false; }
+    }
+
     private StashInstance? _selectedInstance => _selection.Type == "Stash"
         ? _instances.FirstOrDefault(instance => instance.Id == _selection.InstanceId) : null;
 
@@ -209,6 +377,8 @@
             await ReloadHydrusAsync();
             await ReloadLocalAsync();
             await ReloadSwarmAsync();
+            await ReloadComicAsync(0);
+            await ReloadRandomPlotAsync(0);
         }
         catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
     }
@@ -358,7 +528,8 @@
             var instance = new StashInstance(_editingId ?? Guid.NewGuid(), _draftName.Trim(), new Uri(normalizedBase, "graphql"), normalizedBase, _draftApiKey,
                 _draftManaged ? _draftInstallation.Trim() : null, _draftPort, _draftManaged && _draftAutostart)
             {
-                JobSettings = existing?.JobSettings ?? new()
+                JobSettings = existing?.JobSettings ?? new(),
+                Icon = existing?.Icon
             };
             if (_editingId is null) await InstanceStore.SaveAsync(instance, _token);
             else await ManagedBackends.UpdateInstanceAsync(instance, _token);
@@ -470,10 +641,47 @@
     {
         try
         {
-            _swarmInstanceCount = (await SwarmStore.GetAllAsync(_token)).Count;
+            _swarmInstances = await SwarmStore.GetAllAsync(_token);
+            _swarmInstanceCount = _swarmInstances.Count;
+            _tileLoadErrors.Remove("SwarmUI");
         }
         catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
-        catch (Exception exception) when (IsConfigurationFailure(exception)) { }
+        catch (Exception exception) when (IsConfigurationFailure(exception))
+        {
+            _tileLoadErrors["SwarmUI"] = "SwarmUI shortcuts could not be loaded. Existing data was not changed.";
+        }
+    }
+
+    private async Task ReloadComicAsync(int count)
+    {
+        _comicInstanceCount = count;
+        try
+        {
+            _comicCompanions = await ComicCompanion.GetAllAsync(_token);
+            _comicInstanceCount = _comicCompanions.Count;
+            _tileLoadErrors.Remove("Comic Companion");
+        }
+        catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
+        catch (Exception exception) when (IsConfigurationFailure(exception))
+        {
+            _tileLoadErrors["Comic Companion"] = "Comic Companion shortcuts could not be loaded. Existing data was not changed.";
+        }
+    }
+
+    private async Task ReloadRandomPlotAsync(int count)
+    {
+        _randomPlotInstanceCount = count;
+        try
+        {
+            _randomPlotInstances = await RandomPlotStore.GetAllAsync(_token);
+            _randomPlotInstanceCount = _randomPlotInstances.Count;
+            _tileLoadErrors.Remove("Random Plot Generator");
+        }
+        catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
+        catch (Exception exception) when (IsConfigurationFailure(exception))
+        {
+            _tileLoadErrors["Random Plot Generator"] = "Random Plot Generator shortcuts could not be loaded. Existing data was not changed.";
+        }
     }
 
     private void CancelEdit()

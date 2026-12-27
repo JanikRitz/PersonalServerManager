@@ -128,6 +128,12 @@
     private ComicCompanionService? _service;
     private ComicCompanionCatalogProbe? _catalogProbe;
     private IReadOnlyList<ComicCompanionSettings> _instances = [];
+    public void UpdateIcon(Guid id, string? icon)
+    {
+        _instances = _instances.Select(instance => instance.Id == id ? instance with { Icon = icon } : instance).ToArray();
+        if (_draft?.Id == id) _draft = _draft with { Icon = icon };
+        StateHasChanged();
+    }
     private Dictionary<Guid, ManagedBackendStatus> _statuses = [];
     private Dictionary<Guid, bool?> _catalogAvailability = [];
     private ComicCompanionSettings? _draft;
@@ -248,7 +254,7 @@
         if (_draft is not { } draft) return;
         if (_managed && string.IsNullOrWhiteSpace(_folder)) throw new InvalidDataException("Enter the installation folder.");
         var settings = new ComicCompanionSettings(ParseUrl(_apiUrl), ParseUrl(_browserUrl),
-            _managed ? _folder : null, _autostart, _automaticSync, _syncMinutes) { Id = draft.Id, Name = _name ?? string.Empty };
+            _managed ? _folder : null, _autostart, _automaticSync, _syncMinutes) { Id = draft.Id, Name = _name ?? string.Empty, Icon = draft.Icon };
         if (draft.ApiUrl is null) await _service!.SaveSettingsAsync(settings, _lifetime.Token);
         else await _service!.UpdateSettingsAsync(settings, _lifetime.Token);
         await ReloadAsync();

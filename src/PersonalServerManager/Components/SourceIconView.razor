@@ -1,0 +1,16 @@
+@{
+    var icon = SourceIcon.Resolve(Custom, DefaultMaterialName);
+}
+@if (icon.IsMaterial)
+{
+    <MudIcon Icon="@icon.Value" Class="source-tile-icon" aria-hidden="true" />
+}
+else
+{
+    <span class="source-tile-icon source-tile-text" aria-hidden="true">@icon.Value</span>
+}
+
+@code {
+    [Parameter] public string? Custom { get; set; }
+    [Parameter, EditorRequired] public string DefaultMaterialName { get; set; } = "";
+}

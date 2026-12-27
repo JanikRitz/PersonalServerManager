@@ -6,7 +6,7 @@ public sealed record LocalLibraryInstance(Guid Id, string Name, string RootPath,
     Uri? ContentServerUrl = null, string? ContentServerLibraryId = null,
     int ManagedPort = 8080, bool StartWithApp = false, string? CalibreInstallationFolder = null,
     bool AutoGitPull = false, Guid? HydrusInstanceId = null, Guid? StashInstanceId = null,
-    IReadOnlyList<string>? AdditionalRootPaths = null)
+    IReadOnlyList<string>? AdditionalRootPaths = null, string? Icon = null)
 {
     public const int MaximumAdditionalRootPaths = 20;
 

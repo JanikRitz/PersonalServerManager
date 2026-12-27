@@ -38,6 +38,20 @@ public sealed class JsonSwarmUIInstanceStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task CustomIconRoundTrips()
+    {
+        var store = new JsonSwarmUIInstanceStore(FilePath);
+        var instance = CreateInstance("Icon-bearing Swarm") with { Icon = "🎨" };
+
+        await store.SaveAsync(instance);
+
+        var persisted = await File.ReadAllTextAsync(FilePath);
+        Assert.Contains("\"icon\"", persisted);
+        var saved = Assert.Single(await store.GetAllAsync());
+        Assert.Equal(instance.Icon, saved.Icon);
+    }
+
+    [Fact]
     public async Task MissingSearchPathsDefaultToRawWithDepthThree()
     {
         await File.WriteAllTextAsync(FilePath,

@@ -17,6 +17,7 @@ public sealed record SwarmUIInstance(Guid Id, string Name, Uri BaseUrl, IReadOnl
     public const int MaximumSearchPaths = 16;
     public static IReadOnlyList<SwarmUISearchPath> DefaultSearchPaths { get; } = [new(SwarmUISearchPath.DefaultPath)];
 
+    public string? Icon { get; init; }
     public bool IsManaged => !string.IsNullOrWhiteSpace(InstallationFolder);
 
     public Uri BrowserUrl(Uri managerUrl) => IsManaged && ListenOnLocalNetwork

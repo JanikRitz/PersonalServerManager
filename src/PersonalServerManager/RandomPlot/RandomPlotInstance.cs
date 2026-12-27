@@ -5,6 +5,7 @@ namespace PersonalServerManager.RandomPlot;
 public sealed record RandomPlotInstance(Guid Id, string Name, Uri BaseUrl, string? InstallationFolder = null,
     int Port = 5243, bool StartWithApp = false, string? DataFilePath = null)
 {
+    public string? Icon { get; init; }
     public bool IsManaged => !string.IsNullOrWhiteSpace(InstallationFolder);
     public string PathBase => $"/managed/randomplot/{Id:D}";
     public Uri ApiBaseUrl => IsManaged ? new Uri($"http://127.0.0.1:{Port}{PathBase}/") : BaseUrl;

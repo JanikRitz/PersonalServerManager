@@ -156,6 +156,11 @@
     private readonly Dictionary<Guid, SwarmUIObservation> _observations = [];
     private CancellationToken _token;
     private IReadOnlyList<SwarmUIInstance> _instances = [];
+    public void UpdateIcon(Guid id, string? icon)
+    {
+        _instances = _instances.Select(instance => instance.Id == id ? instance with { Icon = icon } : instance).ToArray();
+        StateHasChanged();
+    }
     private bool _loading = true;
     private bool _busy;
     private bool _editing;
@@ -371,7 +376,8 @@
             var instance = new SwarmUIInstance(_editingId ?? Guid.NewGuid(), _draftName.Trim(), baseUrl,
                 _draftPaths.Select(row => new SwarmUISearchPath(row.Path, row.Depth)).ToArray(),
                 _draftManaged ? _draftInstallation.Trim() : null, _draftPort, _draftManaged && _draftAutostart,
-                _draftManaged && _draftListenOnLocalNetwork);
+                _draftManaged && _draftListenOnLocalNetwork)
+            { Icon = _instances.FirstOrDefault(item => item.Id == _editingId)?.Icon };
             if (_editingId is null) await Store.SaveAsync(instance, _token);
             else await ManagedBackends.UpdateInstanceAsync(instance, _token);
             _editing = false;

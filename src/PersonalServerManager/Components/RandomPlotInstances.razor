@@ -94,6 +94,11 @@
     private readonly Dictionary<Guid, bool?> _availability = [];
     private readonly Dictionary<Guid, ManagedBackendStatus> _managedStatuses = [];
     private IReadOnlyList<RandomPlotInstance> _instances = [];
+    public void UpdateIcon(Guid id, string? icon)
+    {
+        _instances = _instances.Select(instance => instance.Id == id ? instance with { Icon = icon } : instance).ToArray();
+        StateHasChanged();
+    }
     private bool _loading = true, _busy, _editing, _managed, _autostart;
     private bool _disposed;
     private int _observationVersion;
@@ -220,7 +225,8 @@
         _busy = true;
         try
         {
-            var instance = new RandomPlotInstance(_editingId ?? Guid.NewGuid(), _name, url, _managed ? _folder : null, _port, _autostart, _managed ? _dataFile : null);
+            var instance = new RandomPlotInstance(_editingId ?? Guid.NewGuid(), _name, url, _managed ? _folder : null, _port, _autostart, _managed ? _dataFile : null)
+            { Icon = _instances.FirstOrDefault(item => item.Id == _editingId)?.Icon };
             if (_editingId is null) await Store.SaveAsync(instance, _lifetime.Token);
             else await ManagedBackends.UpdateInstanceAsync(instance, _lifetime.Token);
             _editing = false;

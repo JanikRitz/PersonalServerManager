@@ -57,28 +57,43 @@
                         @foreach (var instance in _instances)
                         {
                             var label = $"Open Stash: {instance.Name}";
-                            <a class="icon-action" href="@instance.BrowserUrl(instance.WebUiUrl)" target="_blank" rel="noopener noreferrer" title="@label" aria-label="@label"><MudIcon Icon="@Icons.Material.Outlined.Movie" /></a>
+                            <a class="source-tile" href="@instance.BrowserUrl(instance.WebUiUrl)" target="_blank" rel="noopener noreferrer" aria-label="@label">
+                                <SourceIconView Custom="@instance.Icon" DefaultMaterialName="Movie" />
+                                <span class="source-tile-name" title="@instance.Name">@instance.Name</span>
+                            </a>
                         }
                         @foreach (var instance in _swarmInstances)
                         {
                             var label = $"Open SwarmUI: {instance.Name}";
-                            <a class="icon-action" href="@instance.BrowserUrl(new Uri(Navigation.Uri)).AbsoluteUri" target="_blank" rel="noopener noreferrer" title="@label" aria-label="@label"><MudIcon Icon="@Icons.Material.Outlined.Brush" /></a>
+                            <a class="source-tile" href="@instance.BrowserUrl(new Uri(Navigation.Uri)).AbsoluteUri" target="_blank" rel="noopener noreferrer" aria-label="@label">
+                                <SourceIconView Custom="@instance.Icon" DefaultMaterialName="Brush" />
+                                <span class="source-tile-name" title="@instance.Name">@instance.Name</span>
+                            </a>
                         }
                         @foreach (var item in calibreLibraries)
                         {
                             var label = $"Open Calibre: {item.Instance.Name}";
                             var url = item.Reader.ContentServerUrl!;
-                            <a class="icon-action" href="@(item.Instance.IsManaged ? url.PathAndQuery : url.ToString())" target="_blank" rel="noopener noreferrer" title="@label" aria-label="@label"><MudIcon Icon="@Icons.Material.Outlined.MenuBook" /></a>
+                            <a class="source-tile" href="@(item.Instance.IsManaged ? url.PathAndQuery : url.ToString())" target="_blank" rel="noopener noreferrer" aria-label="@label">
+                                <SourceIconView Custom="@item.Instance.Icon" DefaultMaterialName="MenuBook" />
+                                <span class="source-tile-name" title="@item.Instance.Name">@item.Instance.Name</span>
+                            </a>
                         }
                         @foreach (var instance in comics)
                         {
                             var label = $"Open Comic Companion: {instance.Name}";
-                            <a class="icon-action" href="@instance.BrowserLink(instance.EffectiveBrowserUrl!)" target="_blank" rel="noopener noreferrer" title="@label" aria-label="@label"><MudIcon Icon="@Icons.Material.Outlined.AutoStories" /></a>
+                            <a class="source-tile" href="@instance.BrowserLink(instance.EffectiveBrowserUrl!)" target="_blank" rel="noopener noreferrer" aria-label="@label">
+                                <SourceIconView Custom="@instance.Icon" DefaultMaterialName="AutoStories" />
+                                <span class="source-tile-name" title="@instance.Name">@instance.Name</span>
+                            </a>
                         }
                         @foreach (var instance in _randomPlotInstances)
                         {
                             var label = $"Open Random Plot Generator: {instance.Name}";
-                            <a class="icon-action" href="@instance.BrowserUrl" target="_blank" rel="noopener noreferrer" title="@label" aria-label="@label"><MudIcon Icon="@Icons.Material.Outlined.Casino" /></a>
+                            <a class="source-tile" href="@instance.BrowserUrl" target="_blank" rel="noopener noreferrer" aria-label="@label">
+                                <SourceIconView Custom="@instance.Icon" DefaultMaterialName="Casino" />
+                                <span class="source-tile-name" title="@instance.Name">@instance.Name</span>
+                            </a>
                         }
                     </nav>
                 }

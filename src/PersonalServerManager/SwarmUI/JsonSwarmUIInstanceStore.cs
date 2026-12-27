@@ -39,7 +39,7 @@ public sealed class JsonSwarmUIInstanceStore(string filePath) : ISwarmUIInstance
             var stored = await ReadAsync(cancellationToken);
             var replacement = new StoredInstance(normalized.Id, normalized.Name, normalized.BaseUrl.AbsoluteUri,
                 normalized.SearchPaths.Select(path => new StoredSearchPath(path.Path, path.Depth)).ToList(),
-                normalized.InstallationFolder, normalized.Port, normalized.StartWithApp, normalized.ListenOnLocalNetwork);
+                normalized.InstallationFolder, normalized.Port, normalized.StartWithApp, normalized.ListenOnLocalNetwork, normalized.Icon);
             var existing = stored.FindIndex(item => item.Id == normalized.Id);
             if (requireExisting && existing < 0)
                 throw new InvalidDataException("The SwarmUI instance no longer exists.");
@@ -109,7 +109,7 @@ public sealed class JsonSwarmUIInstanceStore(string filePath) : ISwarmUIInstance
 
     private static SwarmUIInstance ToInstance(StoredInstance item) => new(item.Id, item.Name, new Uri(item.BaseUrl),
         item.SearchPaths is null ? SwarmUIInstance.DefaultSearchPaths : item.SearchPaths.Select(path => new SwarmUISearchPath(path.Path, path.Depth)).ToArray(),
-        item.InstallationFolder, item.Port, item.StartWithApp, item.ListenOnLocalNetwork);
+        item.InstallationFolder, item.Port, item.StartWithApp, item.ListenOnLocalNetwork) { Icon = item.Icon };
 
     private async Task<List<StoredInstance>> ReadAsync(CancellationToken cancellationToken)
     {
@@ -177,5 +177,6 @@ public sealed class JsonSwarmUIInstanceStore(string filePath) : ISwarmUIInstance
     private sealed record StoredSearchPath(string Path, int Depth = SwarmUISearchPath.DefaultDepth);
 
     private sealed record StoredInstance(Guid Id, string Name, string BaseUrl, List<StoredSearchPath>? SearchPaths = null,
-        string? InstallationFolder = null, int Port = SwarmUIInstance.DefaultPort, bool StartWithApp = false, bool ListenOnLocalNetwork = false);
+        string? InstallationFolder = null, int Port = SwarmUIInstance.DefaultPort, bool StartWithApp = false, bool ListenOnLocalNetwork = false,
+        string? Icon = null);
 }

@@ -120,6 +120,31 @@ public sealed class JsonStashInstanceStoreTests
     }
 
     [Fact]
+    public async Task SaveAsync_RoundTripsCustomIcon()
+    {
+        var directory = CreateTemporaryDirectory();
+        try
+        {
+            var path = Path.Combine(directory, "stash-instances.json");
+            var store = new JsonStashInstanceStore(
+                path,
+                new EphemeralDataProtectionProvider().CreateProtector("test"));
+            var instance = CreateInstance(null) with { Icon = "🎬" };
+
+            await store.SaveAsync(instance);
+
+            var persisted = await File.ReadAllTextAsync(path);
+            Assert.Contains("\"icon\"", persisted);
+            var saved = Assert.Single(await store.GetAllAsync());
+            Assert.Equal(instance.Icon, saved.Icon);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task SaveAsync_ProtectsApiKeyAndRetainsItWhenAnEditLeavesItBlank()
     {
         var directory = CreateTemporaryDirectory();

@@ -26,6 +26,8 @@ public sealed class HomeQuickAccessTests
         try
         {
             var stashId = Guid.NewGuid();
+            var materialStashId = Guid.NewGuid();
+            var emojiStashId = Guid.NewGuid();
             var swarmId = Guid.NewGuid();
             var calibreId = Guid.NewGuid();
             var comicId = Guid.NewGuid();
@@ -40,7 +42,11 @@ public sealed class HomeQuickAccessTests
                 new StashInstance(stashId, "Managed Stash", new Uri("http://127.0.0.1:9999/graphql"),
                     new Uri("http://127.0.0.1:9999/"), null, InstallationFolder: "C:\\Stash"),
                 new StashInstance(Guid.NewGuid(), "External Stash", new Uri("https://stash.example/graphql"),
-                    new Uri("https://stash.example/"), null)
+                    new Uri("https://stash.example/"), null),
+                new StashInstance(materialStashId, "Material Icon Stash", new Uri("https://material.example/graphql"),
+                    new Uri("https://material.example/"), null) { Icon = "Favorite" },
+                new StashInstance(emojiStashId, "Emoji Icon Stash", new Uri("https://emoji.example/graphql"),
+                    new Uri("https://emoji.example/"), null) { Icon = "🎬" }
             ]);
             var swarmStore = new FixtureSwarmStore(
             [
@@ -75,11 +81,17 @@ public sealed class HomeQuickAccessTests
                 randomPlotStore,
                 comicService);
 
-            Assert.Contains("class=\"source-shortcuts\"", html);
+            Assert.Contains("source-tile", html);
+            Assert.Contains("source-tile-name", html);
             Assert.Contains("aria-label=\"Open Stash: Managed Stash\"", html);
             Assert.Contains($"href=\"/managed/stash/{stashId:D}/\"", html);
             Assert.Contains("aria-label=\"Open Stash: External Stash\"", html);
             Assert.Contains("href=\"https://stash.example/\"", html);
+            Assert.Contains("aria-label=\"Open Stash: Material Icon Stash\"", html);
+            Assert.Contains("aria-label=\"Open Stash: Emoji Icon Stash\"", html);
+            Assert.Contains(SourceIcon.Resolve(null, "Movie").Value, html);
+            Assert.Contains(SourceIcon.Resolve("Favorite", "Movie").Value, html);
+            Assert.Contains(System.Text.Encodings.Web.HtmlEncoder.Default.Encode("🎬"), html);
             Assert.Contains("aria-label=\"Open SwarmUI: LAN Swarm\"", html);
             Assert.Contains("href=\"http://manager.example:7801/\"", html);
             Assert.Contains("aria-label=\"Open Calibre: Books\"", html);
@@ -111,7 +123,7 @@ public sealed class HomeQuickAccessTests
             new FixtureRandomPlotStore([]),
             comicCompanion: null);
 
-        Assert.DoesNotContain("source-shortcuts", html);
+        Assert.DoesNotContain("source-tile", html);
         Assert.DoesNotContain("No backends connected.", html);
     }
 
@@ -134,7 +146,7 @@ public sealed class HomeQuickAccessTests
             query: "some title");
 
         Assert.Contains("Results", html);
-        Assert.DoesNotContain("source-shortcuts", html);
+        Assert.DoesNotContain("source-tile", html);
         Assert.DoesNotContain($"Open Stash: Searchable Stash", html);
     }
 

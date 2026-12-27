@@ -193,6 +193,11 @@
     private readonly Dictionary<Guid, string> _availability = [];
     private CancellationToken _token;
     private IReadOnlyList<LocalLibraryInstance> _instances = [];
+    public void UpdateIcon(Guid id, string? icon)
+    {
+        _instances = _instances.Select(instance => instance.Id == id ? instance with { Icon = icon } : instance).ToArray();
+        StateHasChanged();
+    }
     private ElementReference _heading;
     private ElementReference _nameInput;
     private ElementReference _closeButton;
@@ -565,7 +570,7 @@
             _draftKind == LocalLibraryKind.Notes && _draftAutoGitPull,
             _draftKind == LocalLibraryKind.Notes ? _draftHydrusId : null,
             _draftKind == LocalLibraryKind.Notes ? _draftStashId : null,
-            additionalPaths is { Length: > 0 } ? additionalPaths : null);
+            additionalPaths is { Length: > 0 } ? additionalPaths : null, existing?.Icon);
         if (!instance.HasValidReaderConfiguration())
         {
             _editorError = "Enter both a Content Server library ID and an HTTP or HTTPS URL without credentials, a query, or a fragment.";
