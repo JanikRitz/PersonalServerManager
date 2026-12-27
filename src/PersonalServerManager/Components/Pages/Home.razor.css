@@ -22,7 +22,7 @@
 .logout { border: 0; padding: 8px 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
 .icon-action { display: grid; place-items: center; width: 40px; height: 40px; color: var(--muted); border-radius: 6px; }
 .icon-action:hover { background: #e4eee9; color: var(--teal); }
-main { display: grid; align-content: center; flex: 1; width: 100%; max-width: 1016px; margin: 0 auto; padding: 56px 28px 112px; }
+main { display: grid; align-content: center; flex: 1; width: 100%; max-width: 1120px; margin: 0 auto; padding: 56px 28px 112px; }
 .search-section { width: 100%; min-width: 0; animation: appear .35s ease-out; }
 .search-heading { text-align: center; margin-bottom: 28px; }
 .search-emblem { display: inline-grid; place-items: center; width: 54px; height: 54px; margin-bottom: 16px; color: var(--teal); background: #e8f1ed; border-radius: 50%; }
@@ -36,11 +36,11 @@ h1:focus { outline: none; }
 .search-button { display: grid; place-items: center; flex: 0 0 46px; height: 46px; padding: 0; border: 0; border-radius: 6px; background: var(--teal); color: white; cursor: pointer; }
 .search-button:hover:not(:disabled) { background: #11564d; }
 .search-button:disabled { opacity: .45; cursor: default; }
-.source-shortcuts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr)); gap: 14px; max-width: 960px; margin: 22px auto 0; }
-.source-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-width: 0; min-height: 140px; padding: 18px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; color: var(--muted); text-decoration: none; }
+.source-shortcuts { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; max-width: 1016px; margin: 22px auto 0; }
+.source-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; width: 190px; flex: 0 0 190px; min-width: 0; min-height: 176px; padding: 22px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; color: var(--muted); text-decoration: none; }
 .source-tile:hover { border-color: var(--teal); color: var(--teal); }
-.source-tile ::deep .source-tile-icon { width: 64px; height: 64px; font-size: 64px; line-height: 64px; text-align: center; }
-.source-tile ::deep .source-tile-img { width: 64px; height: 64px; object-fit: contain; }
+.source-tile ::deep .source-tile-icon { width: 96px; height: 96px; font-size: 96px; line-height: 96px; text-align: center; }
+.source-tile ::deep .source-tile-img { width: 96px; height: 96px; object-fit: contain; }
 .source-tile ::deep .source-tile-text { display: block; width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .source-tile-name { display: block; width: 100%; overflow: hidden; color: var(--ink); font-size: 13px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
 a:focus-visible, button:focus-visible { outline: 2px solid var(--teal); outline-offset: 4px; }
