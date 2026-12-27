@@ -462,6 +462,16 @@ leaves the file untouched rather than replacing it with defaults.
 or an explicitly managed deployment. Protect that directory and its backups as
 owner data.
 
+## Deployment
+
+Run `.\Publish.ps1` from the repository root to test and publish a
+framework-dependent Release build to `M:\Tools\PersonalServerManager`. The
+script stops the deployed application, replaces all files in that folder,
+verifies the copy, and restarts it with `M:\Tools\Start_PSM.bat`. Persistent
+data in `%LOCALAPPDATA%\PersonalServerManager` is not replaced. Pass
+`-SkipTests` to deploy without re-running tests — e.g. when a running Calibre
+server blocks the cover-writer integration test on this desktop.
+
 ## Development
 
 ```powershell
