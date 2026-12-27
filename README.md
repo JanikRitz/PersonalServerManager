@@ -20,10 +20,10 @@ characters. Enrollment is accepted only from a loopback connection; no password
 is shipped or stored in the repository. Sign in uses an HTTP-only, same-site
 cookie, antiforgery protection, and a per-IP request limit.
 
-The main page is a focused library search, with quick-access tiles for configured
+The main page is a focused library search, with larger quick-access tiles for configured
 backend web interfaces below the search bar until a search is submitted. Tiles default
 to each application's own icon or logo; per-instance overrides in **Landing page tiles**
-accept a Material icon name, emoji, or image URL/path. Use the
+accept a Material icon name, emoji, image URL/path, or a per-instance image upload. Use the
 gear icon to open **Server Management** (`/backends`), where Stash, Hydrus, SwarmUI, Calibre, Notes, Comic
 Companion, RandomPlotGenerator, and LLM / AI
 instances are grouped by backend. Select an instance to see its details

@@ -36,6 +36,7 @@ public sealed class SourceIconTests
     [InlineData("/icons/stash.png")]
     [InlineData("photo.PNG")]
     [InlineData("/icons/custom.svg")]
+    [InlineData("/uploads/0b8f3f8f-6a3c-4c1e-8f0e-5b7a3e2d9c41.png")]
     public void ResolveUsesCustomImageWhenConfigured(string image)
     {
         var icon = SourceIcon.Resolve(image, "/icons/stash.png");

@@ -123,6 +123,26 @@ public sealed class HomeQuickAccessTests
     }
 
     [Fact]
+    public async Task UploadedIconPathRendersOnTheMatchingQuickAccessTile()
+    {
+        var imagePath = $"/uploads/{Guid.NewGuid():D}.png";
+        var html = await RenderHomeAsync(
+            new FixtureStashStore(
+            [
+                new StashInstance(Guid.NewGuid(), "Uploaded Icon Stash", new Uri("https://stash.example/graphql"),
+                    new Uri("https://stash.example/"), null) { Icon = imagePath }
+            ]),
+            new FixtureHydrusStore([]),
+            new FixtureHydrusClient(),
+            new FixtureLocalLibraryStore([]),
+            new FixtureSwarmStore([]),
+            new FixtureRandomPlotStore([]),
+            comicCompanion: null);
+
+        Assert.Matches($"(?s)aria-label=\"Open Stash: Uploaded Icon Stash\"[^>]*>\\s*<img[^>]*src=\"{imagePath}\"[^>]*>\\s*<span[^>]*>Uploaded Icon Stash</span>", html);
+    }
+
+    [Fact]
     public async Task BackendsWithoutAWebUiDoNotRenderShortcutsOrEmptyState()
     {
         var html = await RenderHomeAsync(

@@ -16,6 +16,7 @@
 @inject ComicCompanionService ComicCompanion
 @inject ManagedBackendService ManagedBackends
 @inject IJSRuntime JavaScript
+@inject TileImageStore TileImages
 
 <PageTitle>Server Management | Personal Server Manager</PageTitle>
 
@@ -128,7 +129,7 @@
             <section class="landing-tiles" aria-labelledby="landing-tiles-heading">
                 <div class="landing-tiles-heading">
                     <h2 id="landing-tiles-heading">Landing page tiles</h2>
-                    <p>Leave blank for the application's own logo; enter a Material icon name, an emoji, or an image URL/path.</p>
+                    <p>Upload an image, or enter a Material icon name, an emoji, or an image URL/path. Leave blank for the application's own logo.</p>
                 </div>
                 @foreach (var error in _tileLoadErrors.Values)
                 {
@@ -154,7 +155,7 @@
                             <form class="tile-editor" @key="(tile.Type, tile.Id)" @onsubmit="() => SaveTileIconAsync(tile, draft)" @onsubmit:preventDefault="true">
                                 <span class="tile-preview" aria-hidden="true">
                                     <span class="tile-preview-icon">
-                                        <SourceIconView Custom="@draft.Value" DefaultIcon="@tile.DefaultIcon" />
+                                        <SourceIconView @key="draft.ImageVersion" Custom="@draft.Value" DefaultIcon="@tile.DefaultIcon" />
                                     </span>
                                     <span class="tile-preview-name" title="@tile.Name">@tile.Name</span>
                                 </span>
@@ -164,6 +165,10 @@
                                     <div class="tile-input-row">
                                         <input id="@inputId" list="landing-icon-suggestions" value="@draft.Value" @oninput="e => draft.Value = e.Value?.ToString() ?? string.Empty" @onblur="() => SaveTileIconAsync(tile, draft)" autocomplete="off" />
                                         <button class="save-button" type="submit" disabled="@draft.Saving">Save</button>
+                                        <label class="tile-upload">
+                                            Upload image…
+                                            <InputFile OnChange="e => UploadTileImageAsync(tile, draft, e)" accept="image/*" disabled="@draft.Uploading" />
+                                        </label>
                                     </div>
                                     @if (draft.Error is not null)
                                     {
@@ -269,6 +274,8 @@
         public string Saved { get; set; } = icon ?? string.Empty;
         public string? Error { get; set; }
         public bool Saving { get; set; }
+        public bool Uploading { get; set; }
+        public int ImageVersion { get; set; }
     }
 
     private IEnumerable<LandingTile> LandingTiles() =>
@@ -288,6 +295,29 @@
         else if (!draft.Saving && draft.Value == draft.Saved && draft.Error is null)
             draft.Value = draft.Saved = tile.Icon ?? string.Empty;
         return draft;
+    }
+
+    private async Task UploadTileImageAsync(LandingTile tile, TileDraft draft, InputFileChangeEventArgs args)
+    {
+        if (draft.Uploading || _disposed) return;
+        draft.Uploading = true;
+        try
+        {
+            var file = args.File;
+            if (file.Size > TileImageStore.MaxSize)
+                throw new InvalidDataException("Image must be no larger than 2 MB.");
+            await using var stream = file.OpenReadStream(TileImageStore.MaxSize, _token);
+            var path = await TileImages.SaveAsync(tile.Id, file.ContentType, file.Size, stream, _token);
+            draft.Value = path;
+            draft.ImageVersion++;
+            await SaveTileIconAsync(tile, draft);
+        }
+        catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
+        catch (Exception exception) when (IsConfigurationFailure(exception))
+        {
+            draft.Error = $"Image was not uploaded: {exception.Message}";
+        }
+        finally { draft.Uploading = false; }
     }
 
     private async Task SaveTileIconAsync(LandingTile tile, TileDraft draft)

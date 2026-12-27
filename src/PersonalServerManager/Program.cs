@@ -18,6 +18,7 @@ using PersonalServerManager.Covers;
 using PersonalServerManager.RandomPlot;
 using PersonalServerManager.Llm;
 using Yarp.ReverseProxy.Forwarder;
+using PersonalServerManager;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.AddFilter<Microsoft.Extensions.Logging.Console.ConsoleLoggerProvider>(
@@ -71,6 +72,7 @@ if (string.IsNullOrWhiteSpace(dataDirectory))
 }
 
 Directory.CreateDirectory(dataDirectory);
+builder.Services.AddSingleton(new TileImageStore(dataDirectory));
 if (!OperatingSystem.IsWindows())
 {
     throw new PlatformNotSupportedException("Personal Server Manager currently requires Windows DPAPI for protected local data.");
@@ -216,6 +218,7 @@ app.MapPreviewEndpoints();
 app.MapLocalLibraryEndpoints();
 app.MapManagedServiceProxy();
 app.MapStashMediaEndpoints();
+app.MapTileImageEndpoints();
 app.MapGet("/media/hydrus/{instanceId:guid}/{fileId:long}",
     (Guid instanceId, long fileId, HydrusClientMedia media, HttpContext context) => media.ServeAsync(instanceId, fileId, context))
     .RequireAuthorization();
