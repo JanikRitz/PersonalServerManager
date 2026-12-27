@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using MudBlazor.Services;
 using PersonalServerManager.Components.Pages;
+using PersonalServerManager.CreativeWriting;
 using PersonalServerManager.Hydrus;
 using PersonalServerManager.LocalLibraries;
 using PersonalServerManager.Management;
@@ -61,6 +62,11 @@ public sealed class HomeQuickAccessTests
                 new RandomPlotInstance(randomPlotId, "Managed Random Plot", new Uri("http://127.0.0.1:5243/"),
                     InstallationFolder: "C:\\RandomPlot")
             ]);
+            var cwsStore = new FixtureCwsStore(
+            [
+                new CwsInstance(Guid.NewGuid(), "Managed Snippets", new Uri("http://127.0.0.1:5163/"),
+                    new Uri("http://127.0.0.1:5288/"), true, InstallationFolder: "C:\\Cws")
+            ]);
             var comicFolder = Path.Combine(folder.FullName, "comic");
             Directory.CreateDirectory(comicFolder);
             await File.WriteAllTextAsync(Path.Combine(comicFolder, "HydrusComicCompanion.exe"), "");
@@ -82,6 +88,7 @@ public sealed class HomeQuickAccessTests
                 localStore,
                 swarmStore,
                 randomPlotStore,
+                cwsStore,
                 comicService);
 
             Assert.Contains("source-tile", html);
@@ -115,6 +122,10 @@ public sealed class HomeQuickAccessTests
             Assert.Contains($"href=\"/managed/comiccompanion/{comicId:D}/\"", html);
             Assert.Contains("aria-label=\"Open Random Plot Generator: Managed Random Plot\"", html);
             Assert.Contains($"href=\"/managed/randomplot/{randomPlotId:D}/\"", html);
+            Assert.Contains("aria-label=\"Open Creative Writing Snippets: Managed Snippets\"", html);
+            Assert.Contains("href=\"http://manager.example:5163/\"", html);
+            Assert.Contains("src=\"/icons/cws.ico\"", html);
+            Assert.Contains(">Managed Snippets</span>", html);
         }
         finally
         {
@@ -137,6 +148,7 @@ public sealed class HomeQuickAccessTests
             new FixtureLocalLibraryStore([]),
             new FixtureSwarmStore([]),
             new FixtureRandomPlotStore([]),
+            new FixtureCwsStore([]),
             comicCompanion: null);
 
         Assert.Matches($"(?s)aria-label=\"Open Stash: Uploaded Icon Stash\"[^>]*>\\s*<img[^>]*src=\"{imagePath}\"[^>]*>\\s*<span[^>]*>Uploaded Icon Stash</span>", html);
@@ -156,6 +168,7 @@ public sealed class HomeQuickAccessTests
             ]),
             new FixtureSwarmStore([]),
             new FixtureRandomPlotStore([]),
+            new FixtureCwsStore([]),
             comicCompanion: null);
 
         Assert.DoesNotContain("source-tile", html);
@@ -177,6 +190,7 @@ public sealed class HomeQuickAccessTests
             new FixtureLocalLibraryStore([]),
             new FixtureSwarmStore([]),
             new FixtureRandomPlotStore([]),
+            new FixtureCwsStore([]),
             comicCompanion: null,
             query: "some title");
 
@@ -192,6 +206,7 @@ public sealed class HomeQuickAccessTests
         ILocalLibraryStore localStore,
         ISwarmUIInstanceStore swarmStore,
         IRandomPlotInstanceStore randomPlotStore,
+        ICwsInstanceStore cwsStore,
         ComicCompanionService? comicCompanion,
         string? query = null)
     {
@@ -206,6 +221,7 @@ public sealed class HomeQuickAccessTests
         services.AddSingleton(localStore);
         services.AddSingleton(swarmStore);
         services.AddSingleton(randomPlotStore);
+        services.AddSingleton(cwsStore);
         services.AddSingleton(new LibrarySearchService(new FixtureStashClient(), hydrusClient));
         services.AddSingleton(comicCompanion ?? new ComicCompanionService(
             Path.Combine(Path.GetTempPath(), $"psm-empty-comic-{Guid.NewGuid():N}.json"),
@@ -292,6 +308,14 @@ public sealed class HomeQuickAccessTests
         public Task<IReadOnlyList<RandomPlotInstance>> GetAllAsync(CancellationToken cancellationToken = default) => Task.FromResult(instances);
         public Task SaveAsync(RandomPlotInstance instance, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task UpdateAsync(RandomPlotInstance instance, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task RemoveAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+    }
+
+    private sealed class FixtureCwsStore(IReadOnlyList<CwsInstance> instances) : ICwsInstanceStore
+    {
+        public Task<IReadOnlyList<CwsInstance>> GetAllAsync(CancellationToken cancellationToken = default) => Task.FromResult(instances);
+        public Task SaveAsync(CwsInstance instance, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task UpdateAsync(CwsInstance instance, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task RemoveAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 

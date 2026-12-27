@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using PersonalServerManager.CreativeWriting;
 using PersonalServerManager.Hydrus;
 using PersonalServerManager.RandomPlot;
 using PersonalServerManager.Stash;
@@ -22,7 +23,8 @@ public sealed class ManagedBackendService(
     ISwarmUIInstanceStore? swarmStore = null,
     Func<ProcessStartInfo, Process?>? launchProcess = null,
     IRandomPlotInstanceStore? randomPlotStore = null,
-    string? randomPlotDataRoot = null) : BackgroundService
+    string? randomPlotDataRoot = null,
+    ICwsInstanceStore? cwsStore = null) : BackgroundService
 {
     private static readonly string SwarmUIExecutable = Path.Combine("src", "bin", "live_release", "SwarmUI.exe");
 
@@ -60,6 +62,16 @@ public sealed class ManagedBackendService(
         ValidatePort(instance.Port);
         if (instance.BaseUrl != new Uri($"http://127.0.0.1:{instance.Port}/"))
             throw new InvalidDataException("Managed SwarmUI URL must match http://127.0.0.1:{port}/.");
+    }
+
+    public static void ValidateCwsInstance(CwsInstance instance)
+    {
+        if (!instance.IsManaged) return;
+        ValidateFolder(instance.InstallationFolder!, CwsInstance.ExecutableName);
+        if (!instance.WebUiUrl.IsLoopback || instance.WebUiUrl.Scheme != Uri.UriSchemeHttp)
+            throw new InvalidDataException("Managed Creative Writing Snippets web UI URL must be a loopback HTTP URL.");
+        if (!instance.McpUrl.IsLoopback || instance.McpUrl.Scheme != Uri.UriSchemeHttp)
+            throw new InvalidDataException("Managed Creative Writing Snippets MCP URL must be a loopback HTTP URL.");
     }
 
     public static string UpdateStashConfigPort(string yaml, int port)
@@ -103,6 +115,9 @@ public sealed class ManagedBackendService(
     public Task UpdateInstanceAsync(RandomPlotInstance instance, CancellationToken cancellationToken = default) =>
         UpdateInstanceLockedAsync(instance.Id, "RandomPlotGenerator", () => (randomPlotStore ?? throw new InvalidDataException("The selected backend instance no longer exists.")).UpdateAsync(instance, cancellationToken), cancellationToken);
 
+    public Task UpdateInstanceAsync(CwsInstance instance, CancellationToken cancellationToken = default) =>
+        UpdateInstanceLockedAsync(instance.Id, "CreativeWriting", () => (cwsStore ?? throw new InvalidDataException("The selected backend instance no longer exists.")).UpdateAsync(instance, cancellationToken), cancellationToken);
+
     private async Task UpdateInstanceLockedAsync(Guid instanceId, string backend, Func<Task> update, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken);
@@ -137,7 +152,9 @@ public sealed class ManagedBackendService(
                 : (await swarmStore.GetAllAsync(cancellationToken)).FirstOrDefault(item => item.Id == instanceId);
             var randomPlot = (await GetRandomPlotInstancesAsync(stash is not null || hydrus is not null || swarm is not null, cancellationToken))
                 .FirstOrDefault(item => item.Id == instanceId);
-            if ((stash is null ? 0 : 1) + (hydrus is null ? 0 : 1) + (swarm is null ? 0 : 1) + (randomPlot is null ? 0 : 1) > 1)
+            var cws = cwsStore is null ? null
+                : (await cwsStore.GetAllAsync(cancellationToken)).FirstOrDefault(item => item.Id == instanceId);
+            if ((stash is null ? 0 : 1) + (hydrus is null ? 0 : 1) + (swarm is null ? 0 : 1) + (randomPlot is null ? 0 : 1) + (cws is null ? 0 : 1) > 1)
                 throw new InvalidDataException("The instance ID is shared by two backends.");
             string folder;
             string executable;
@@ -173,6 +190,13 @@ public sealed class ManagedBackendService(
                 executable = Path.Combine(folder, "RandomPlotGenerator.exe");
                 endpoint = new Uri($"http://127.0.0.1:{randomPlot.Port}/");
                 arguments = ["--urls", $"http://127.0.0.1:{randomPlot.Port}"];
+            }
+            else if (cws is not null && cws.IsManaged)
+            {
+                ValidateCwsInstance(cws);
+                folder = Path.GetFullPath(cws.InstallationFolder!);
+                executable = Path.Combine(folder, CwsInstance.ExecutableName);
+                endpoint = cws.WebUiUrl;
             }
             else
             {
@@ -284,9 +308,10 @@ public sealed class ManagedBackendService(
             var swarm = swarmStore is not null && (await swarmStore.GetAllAsync(cancellationToken)).Any(item => item.Id == instanceId);
             var randomPlot = (await GetRandomPlotInstancesAsync(backend != "RandomPlotGenerator" && (stash || hydrus || swarm), cancellationToken))
                 .Any(item => item.Id == instanceId);
-            if ((stash ? 1 : 0) + (hydrus ? 1 : 0) + (swarm ? 1 : 0) + (randomPlot ? 1 : 0) > 1)
+            var cws = cwsStore is not null && (await cwsStore.GetAllAsync(cancellationToken)).Any(item => item.Id == instanceId);
+            if ((stash ? 1 : 0) + (hydrus ? 1 : 0) + (swarm ? 1 : 0) + (randomPlot ? 1 : 0) + (cws ? 1 : 0) > 1)
                 throw new InvalidDataException("The instance ID is shared by two backends.");
-            if (!(backend switch { "Stash" => stash, "Hydrus" => hydrus, "SwarmUI" => swarm, "RandomPlotGenerator" => randomPlot, _ => false }))
+            if (!(backend switch { "Stash" => stash, "Hydrus" => hydrus, "SwarmUI" => swarm, "RandomPlotGenerator" => randomPlot, "CreativeWriting" => cws, _ => false }))
                 throw new InvalidDataException("The selected backend instance no longer exists.");
             await StopOwnedAsync(instanceId);
             if (_owned.ContainsKey(instanceId))
@@ -297,6 +322,7 @@ public sealed class ManagedBackendService(
                 case "Hydrus": await hydrusStore.RemoveAsync(instanceId, cancellationToken); break;
                 case "SwarmUI": await swarmStore!.RemoveAsync(instanceId, cancellationToken); break;
                 case "RandomPlotGenerator": await randomPlotStore!.RemoveAsync(instanceId, cancellationToken); break;
+                case "CreativeWriting": await cwsStore!.RemoveAsync(instanceId, cancellationToken); break;
             }
         }
         finally { _gate.Release(); }
@@ -310,10 +336,12 @@ public sealed class ManagedBackendService(
             var hydrus = await hydrusStore.GetAllAsync(stoppingToken);
             var swarm = await GetSwarmUIInstancesForAutostartAsync(stoppingToken);
             var randomPlot = await GetRandomPlotInstancesForAutostartAsync(stoppingToken);
+            var cws = await GetCwsInstancesForAutostartAsync(stoppingToken);
             foreach (var id in stash.Where(item => item.IsManaged && item.StartWithApp).Select(item => item.Id)
                 .Concat(hydrus.Where(item => item.IsManaged && item.StartWithApp).Select(item => item.Id))
                 .Concat(swarm.Where(item => item.IsManaged && item.StartWithApp).Select(item => item.Id))
-                .Concat(randomPlot.Where(item => item.IsManaged && item.StartWithApp).Select(item => item.Id)).Distinct())
+                .Concat(randomPlot.Where(item => item.IsManaged && item.StartWithApp).Select(item => item.Id))
+                .Concat(cws.Where(item => item.IsManaged && item.StartWithApp).Select(item => item.Id)).Distinct())
                 await StartInstanceAsync(id, stoppingToken);
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
             while (await timer.WaitForNextTickAsync(stoppingToken))
@@ -446,6 +474,17 @@ public sealed class ManagedBackendService(
         }
     }
 
+    private async Task<IReadOnlyList<CwsInstance>> GetCwsInstancesForAutostartAsync(CancellationToken cancellationToken)
+    {
+        if (cwsStore is null) return [];
+        try { return await cwsStore.GetAllAsync(cancellationToken); }
+        catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning("Creative Writing Snippets autostart skipped ({ErrorType}).", exception.GetType().Name);
+            return [];
+        }
+    }
+
     private static void ValidatePort(int port)
     {
         if (port is < 1 or > 65535) throw new InvalidDataException("Port must be between 1 and 65535.");
@@ -500,6 +539,12 @@ public sealed class ManagedBackendService(
             var swarm = (await swarmStore.GetAllAsync(cancellationToken)).FirstOrDefault(item => item.Id == instanceId);
             if (swarm is { IsManaged: true })
                 return Path.Combine(Path.GetFullPath(swarm.InstallationFolder!), SwarmUIExecutable);
+        }
+        if (cwsStore is not null)
+        {
+            var cws = (await cwsStore.GetAllAsync(cancellationToken)).FirstOrDefault(item => item.Id == instanceId);
+            if (cws is { IsManaged: true })
+                return Path.Combine(Path.GetFullPath(cws.InstallationFolder!), CwsInstance.ExecutableName);
         }
         // RandomPlotGenerator instances may share one published folder, so a process
         // match by executable path cannot identify a single instance to reclaim.

@@ -1,7 +1,8 @@
 # Personal Server Manager
 
-A Windows-hosted, owner-operated dashboard for Stash, Hydrus, Notes, RandomPlotGenerator, and local
-or external Calibre libraries, plus Hydrus comics via Comic Companion. Search media, metadata, notes, ebooks, and comics
+A Windows-hosted, owner-operated dashboard for Stash, Hydrus, Notes,
+RandomPlotGenerator, Creative Writing Snippets, and local or external Calibre
+libraries, plus Hydrus comics via Comic Companion. Search media, metadata, notes, ebooks, and comics
 together, observe each endpoint independently, and start or stop managed servers.
 GPU policy and general MCP management are not implemented. See
 [REQUIREMENTS.md](REQUIREMENTS.md) for the broader target.
@@ -25,10 +26,11 @@ backend web interfaces below the search bar until a search is submitted. Tiles d
 to each application's own icon or logo; per-instance overrides in **Landing page tiles**
 accept a Material icon name, emoji, image URL/path, or a per-instance image upload. Use the
 gear icon to open **Server Management** (`/backends`), where Stash, Hydrus, SwarmUI, Calibre, Notes, Comic
-Companion, RandomPlotGenerator, and LLM / AI
+Companion, RandomPlotGenerator, Creative Writing Snippets, and LLM / AI
 instances are grouped by backend. Select an instance to see its details
 and settings; managed lifecycle controls are available on its row. Stash,
-Hydrus, SwarmUI, Calibre, Comic Companion, and RandomPlotGenerator support **External** and **Managed** modes; Notes are local
+Hydrus, SwarmUI, Calibre, Comic Companion, RandomPlotGenerator, and Creative
+Writing Snippets support **External** and **Managed** modes; Notes are local
 folders with optional Git sync, not managed servers. Use the search link to return
 to the main page.
 
@@ -164,7 +166,8 @@ schema introspection so unsupported options can be detected before starting a jo
 
 ## Managed Lifecycle
 
-Managed Stash, Hydrus, Comic Companion, RandomPlotGenerator, and each Calibre library have start/stop controls and an
+Managed Stash, Hydrus, Comic Companion, RandomPlotGenerator, Creative Writing
+Snippets, and each Calibre library have start/stop controls and an
 opt-in **Start with Personal Server Manager** setting, applied at app launch.
 Starting or restarting a managed instance first stops any process running from that same
 installation — even one launched outside PSM — verifies it exited and its port is free, and
@@ -219,6 +222,29 @@ direct UI, API, and MCP endpoint have no built-in authentication; loopback is
 not protection from other local processes or users. Keep its port private and
 do not expose it to untrusted networks. The manager's login protects only access
 through its proxy; it does not secure direct backend connections.
+
+## Creative Writing Snippets
+
+Open **Server Management** and add a Creative Writing Snippets instance. For
+**Managed**, select an absolute installation folder containing
+`CreativeWritingSnippets_MudBlazor.exe`; PSM starts and stops that process and
+offers **Start with Personal Server Manager**. The app binds its own fixed
+ports from its own `Program.cs` — `5163` for the Blazor web UI and `5288` for
+the MCP HTTP endpoint — and PSM does not reconfigure them. For **External**,
+enter the running app's web UI and MCP URLs instead.
+
+Select an instance to see its MCP URL and a copyable HTTP MCP client
+configuration (for example `{"mcpServers":{"cws":{"url":"http://127.0.0.1:5288/"}}}`)
+for HTTP MCP clients such as VS Code or Hermes profiles. The MCP endpoint is
+served at the root path of port 5288 by the referenced ModelContextProtocol
+SDK version. A snippet database is shared between the web app and a separate
+stdio MCP executable spawned per client session; PSM manages only the web app
+process.
+
+PSM does not search snippet contents yet; observation and search integration
+is future work. The landing page links each instance's web UI. Like the other
+direct backend endpoints, the app and its MCP endpoint have no built-in
+authentication; keep the ports on a trusted network.
 
 ## Comic Companion
 
