@@ -178,8 +178,8 @@ public sealed class ManagedBackendService(
             {
                 throw new InvalidDataException("No managed backend exists for this instance.");
             }
-            if (randomPlot is null) EnsureExecutableStopped(executable);
-            EnsureLocalPortAvailable(endpoint);
+            if (randomPlot is null) await StopStaleInstanceAsync(instanceId, executable);
+            EnsureLocalPortAvailable(endpoint, executable);
             cancellationToken.ThrowIfCancellationRequested();
             if (stash is not null)
                 await WriteStashConfigAsync(folder, stash.Port, cancellationToken);
@@ -237,7 +237,27 @@ public sealed class ManagedBackendService(
     public async Task StopInstanceAsync(Guid instanceId)
     {
         await _gate.WaitAsync();
-        try { await StopOwnedAsync(instanceId); }
+        try
+        {
+            await StopOwnedAsync(instanceId);
+            if (_owned.ContainsKey(instanceId)) return;
+            // Reclaim: stop a process launched from this instance's installation even when
+            // PSM did not launch it, so Stop always works instead of reporting "no owned process".
+            var executable = await FindManagedExecutableAsync(instanceId);
+            if (executable is null) return;
+            var stale = FindStaleProcess(executable);
+            if (stale is null) return;
+            using (stale)
+            {
+                SetStatus(instanceId, "Stopping", true);
+                if (!await StopProcessTreeAsync(stale))
+                {
+                    SetStatus(instanceId, "Unable to confirm shutdown. The process remains running.", true);
+                    return;
+                }
+            }
+            SetStatus(instanceId, "Stopped");
+        }
         finally { _gate.Release(); }
     }
 
@@ -353,16 +373,8 @@ public sealed class ManagedBackendService(
             if (!process.HasExited)
             {
                 SetStatus(instanceId, "Stopping", true);
-                try { process.CloseMainWindow(); }
-                catch (Win32Exception) { }
-                using var gracefulTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                try { await process.WaitForExitAsync(gracefulTimeout.Token); }
-                catch (OperationCanceledException)
-                {
-                    if (!process.HasExited) process.Kill(entireProcessTree: true);
-                    using var killTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                    await process.WaitForExitAsync(killTimeout.Token);
-                }
+                if (!await StopProcessTreeAsync(process))
+                    throw new InvalidOperationException("The owned process did not exit within the shutdown deadline.");
             }
             _owned.Remove(instanceId);
             process.Dispose();
@@ -372,6 +384,30 @@ public sealed class ManagedBackendService(
         {
             SetStatus(instanceId, "Unable to confirm shutdown. The owned process remains tracked.", true);
             logger.LogWarning("Managed backend {InstanceId} shutdown failed ({ErrorType}).", instanceId, exception.GetType().Name);
+        }
+    }
+
+    private static async Task<bool> StopProcessTreeAsync(Process process)
+    {
+        try { process.CloseMainWindow(); }
+        catch (Win32Exception) { }
+        using var gracefulTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            await process.WaitForExitAsync(gracefulTimeout.Token);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                if (!process.HasExited) process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException) { return false; }
+            using var killTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try { await process.WaitForExitAsync(killTimeout.Token); }
+            catch (OperationCanceledException) { }
+            return process.HasExited;
         }
     }
 
@@ -421,37 +457,69 @@ public sealed class ManagedBackendService(
             throw new InvalidDataException($"Installation folder must be absolute and contain {executable}.");
     }
 
-    private static void EnsureExecutableStopped(string executable)
+    private async Task StopStaleInstanceAsync(Guid instanceId, string executable)
     {
-        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable)))
+        var stale = FindStaleProcess(executable);
+        if (stale is null) return;
+        using (stale)
         {
-            using (process)
-            {
-                try
-                {
-                    if (process.HasExited) continue;
-                    var path = process.MainModule?.FileName;
-                    if (path is null)
-                        throw new InvalidDataException("Cannot verify that this installation is stopped.");
-                    if (string.Equals(path, executable, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("This installation is already running. PSM will not take ownership.");
-                }
-                catch (Win32Exception)
-                {
-                    throw new InvalidDataException("Cannot verify that this installation is stopped. Close other backend processes first.");
-                }
-                catch (InvalidOperationException) { }
-            }
+            SetStatus(instanceId, "Stopping the previous instance from this installation...", true);
+            if (!await StopProcessTreeAsync(stale))
+                throw new InvalidDataException("The previous process from this installation did not exit. Stop it manually and try again.");
         }
     }
 
-    private static void EnsureLocalPortAvailable(Uri endpoint)
+    private static Process? FindStaleProcess(string executable)
+    {
+        foreach (var candidate in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable)))
+        {
+            try
+            {
+                if (candidate.HasExited) { candidate.Dispose(); continue; }
+                var path = candidate.MainModule?.FileName;
+                if (path is not null && string.Equals(path, executable, StringComparison.OrdinalIgnoreCase))
+                    return candidate;
+                candidate.Dispose();
+            }
+            catch (Win32Exception) { candidate.Dispose(); }
+            catch (InvalidOperationException) { candidate.Dispose(); }
+        }
+        return null;
+    }
+
+    private async Task<string?> FindManagedExecutableAsync(Guid instanceId, CancellationToken cancellationToken = default)
+    {
+        var stash = (await stashStore.GetAllAsync(cancellationToken)).FirstOrDefault(item => item.Id == instanceId);
+        if (stash is { IsManaged: true })
+            return Path.Combine(Path.GetFullPath(stash.InstallationFolder!), "stash-win.exe");
+        var hydrus = (await hydrusStore.GetAllAsync(cancellationToken)).FirstOrDefault(item => item.Id == instanceId);
+        if (hydrus is { IsManaged: true })
+            return Path.Combine(Path.GetFullPath(hydrus.InstallationFolder!), "hydrus_client.exe");
+        if (swarmStore is not null)
+        {
+            var swarm = (await swarmStore.GetAllAsync(cancellationToken)).FirstOrDefault(item => item.Id == instanceId);
+            if (swarm is { IsManaged: true })
+                return Path.Combine(Path.GetFullPath(swarm.InstallationFolder!), SwarmUIExecutable);
+        }
+        // RandomPlotGenerator instances may share one published folder, so a process
+        // match by executable path cannot identify a single instance to reclaim.
+        return null;
+    }
+
+    private static void EnsureLocalPortAvailable(Uri endpoint, string? executable = null)
     {
         if (!endpoint.IsLoopback) return;
         var address = endpoint.Host == "[::1]" ? IPAddress.IPv6Loopback : IPAddress.Loopback;
         var listener = new TcpListener(address, endpoint.Port) { ExclusiveAddressUse = true };
         try { listener.Start(); }
-        catch (SocketException) { throw new InvalidDataException("The API port is already in use. PSM will not take ownership."); }
+        catch (SocketException)
+        {
+            var sameNameRunning = executable is not null &&
+                Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable)).Length > 0;
+            throw new InvalidDataException(sameNameRunning
+                ? "The API port is already in use and a process with the same name is running; stop it or free the port, then start again."
+                : "The API port is already in use. PSM will not take ownership.");
+        }
         finally { listener.Stop(); }
     }
 

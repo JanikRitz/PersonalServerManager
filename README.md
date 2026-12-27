@@ -166,8 +166,13 @@ schema introspection so unsupported options can be detected before starting a jo
 
 Managed Stash, Hydrus, Comic Companion, RandomPlotGenerator, and each Calibre library have start/stop controls and an
 opt-in **Start with Personal Server Manager** setting, applied at app launch.
-The manager only stops processes it launched; it does not adopt existing processes
-or take over occupied ports. On normal app shutdown, Stash and Hydrus receive a
+Starting or restarting a managed instance first stops any process running from that same
+installation — even one launched outside PSM — verifies it exited and its port is free, and
+then launches a fresh PSM-owned process, so a stale or orphaned copy never blocks a start.
+Stopping an instance likewise reclaims a process launched outside PSM when one runs from its
+installation folder, so Stop never leaves an orphan behind. The manager does not adopt
+processes from other installations or take over ports held by unrelated processes.
+On normal app shutdown, Stash and Hydrus receive a
 graceful GUI-close request, with up to 10 seconds to exit before a process-tree
 kill and a further bounded 5-second wait. Calibre's headless server is killed
 directly with a bounded 5-second exit wait. API health is separate from process

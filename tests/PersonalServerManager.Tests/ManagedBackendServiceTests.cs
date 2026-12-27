@@ -300,6 +300,47 @@ public sealed class ManagedBackendServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task StartStopsStaleProcessFromTheSameInstallationBeforeLaunching()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        var executable = Path.Combine(_folder, "stash-win.exe");
+        File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe"), executable);
+        var stale = Process.Start(new ProcessStartInfo(executable, "/d /c set /p fixture=")
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true })!;
+        var store = CreateStashStore();
+        var instance = new StashInstance(Guid.NewGuid(), "Stash", new Uri($"http://127.0.0.1:{port}/graphql"),
+            new Uri($"http://127.0.0.1:{port}/"), null, _folder, port);
+        await store.SaveAsync(instance);
+        ProcessStartInfo? launched = null;
+        using var service = new ManagedBackendService(store, CreateHydrusStore(), NullLogger<ManagedBackendService>.Instance,
+            launchProcess: info => { launched = info; return null; });
+        await service.StartInstanceAsync(instance.Id);
+        Assert.NotNull(launched);
+        Assert.True(stale.WaitForExit(TimeSpan.FromSeconds(5)), "The stale process was not stopped before launching.");
+        Assert.NotNull(launched);
+        await service.RemoveInstanceAsync("Stash", instance.Id);
+    }
+
+    [Fact]
+    public async Task StopReclaimsProcessLaunchedOutsidePsm()
+    {
+        var executable = Path.Combine(_folder, "hydrus_client.exe");
+        File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe"), executable);
+        var stale = Process.Start(new ProcessStartInfo(executable, "/d /c set /p fixture=")
+            { UseShellExecute = false, CreateNoWindow = false, RedirectStandardInput = true })!;
+        var store = CreateHydrusStore();
+        var instance = new HydrusInstance(Guid.NewGuid(), "Hydrus", new Uri("http://127.0.0.1:45869/"), "key", _folder, true);
+        await store.SaveAsync(instance);
+        using var service = new ManagedBackendService(CreateStashStore(), store, NullLogger<ManagedBackendService>.Instance);
+        await service.StopInstanceAsync(instance.Id);
+        Assert.True(stale.WaitForExit(TimeSpan.FromSeconds(15)), "Stop did not reclaim the unowned process.");
+        Assert.Equal("Stopped", service.GetStatus(instance.Id).Message);
+    }
+
+    [Fact]
     public async Task OccupiedPortDoesNotLaunchOrChangeYamlOrStopExternalListener()
     {
         var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
