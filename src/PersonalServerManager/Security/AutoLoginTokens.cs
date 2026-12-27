@@ -20,6 +20,23 @@ public sealed class AutoLoginTokens
         _filePath = Path.Combine(dataDirectory, "auto-login.key");
     }
 
+    /// <summary>Appends a diagnostic line to logs\autologin.log next to the key file, so
+    /// magic-link requests stay inspectable even when PSM runs in a hidden console.</summary>
+    public void AppendDiagnostic(string line)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(_filePath)!;
+            var logPath = Path.Combine(directory, "logs", "autologin.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+            File.AppendAllText(logPath, line + Environment.NewLine);
+        }
+        catch (IOException)
+        {
+            // Diagnostics must never break sign-in.
+        }
+    }
+
     public async Task<string> MakeTokenAsync(CancellationToken cancellationToken = default)
     {
         var secret = await GetOrCreateSecretAsync(cancellationToken);

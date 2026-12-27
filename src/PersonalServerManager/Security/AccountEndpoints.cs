@@ -13,11 +13,12 @@ public static class AccountEndpoints
 {
     public static void MapAccountEndpoints(this WebApplication app)
     {
-        app.MapGet("/account", async (HttpContext context, IAntiforgery antiforgery, IAdminCredentialStore credentials, string? returnUrl, ILoggerFactory loggerFactory) =>
+        app.MapGet("/account", async (HttpContext context, IAntiforgery antiforgery, IAdminCredentialStore credentials, string? returnUrl, ILoggerFactory loggerFactory, AutoLoginTokens autoLogin) =>
         {
             var log = loggerFactory.CreateLogger("autologin");
-            log.LogInformation("GET /account authenticated={Auth} cookie={Cookie}",
-                context.User.Identity?.IsAuthenticated == true, context.Request.Headers.Cookie.ToString());
+            var diagnostic = $"GET /account authenticated={context.User.Identity?.IsAuthenticated == true} cookie={context.Request.Headers.Cookie}";
+            log.LogInformation("{Diagnostic}", diagnostic);
+            autoLogin.AppendDiagnostic(diagnostic);
             if (context.User.Identity?.IsAuthenticated == true)
             {
                 return Results.Redirect(SafeRedirectTarget(returnUrl));
@@ -82,10 +83,30 @@ public static class AccountEndpoints
         app.MapGet("/account/login", async (HttpContext context, AutoLoginTokens autoLogin, string? k, string? to, ILoggerFactory loggerFactory) =>
         {
             var log = loggerFactory.CreateLogger("autologin");
-            log.LogInformation("GET /account/login k={K} to={To} ua={UA} cookie={Cookie}",
-                k ?? "(none)", to ?? "(none)", context.Request.Headers.UserAgent.ToString(),
-                context.Request.Headers.Cookie.ToString());
+            var diagnostic = $"GET /account/login k={k ?? "(none)"} to={to ?? "(none)"} ua={context.Request.Headers.UserAgent} cookie={context.Request.Headers.Cookie}";
+            log.LogInformation("{Diagnostic}", diagnostic);
+            autoLogin.AppendDiagnostic(diagnostic);
             if (!string.IsNullOrEmpty(k) && await autoLogin.VerifyAsync(k, context.RequestAborted))
+            {
+                await SignInAsync(context);
+                return Results.Redirect(SafeRedirectTarget(to));
+            }
+
+            var target = IsLocalReturnUrl(to ?? string.Empty) ? $"?ReturnUrl={Uri.EscapeDataString(to!)}" : string.Empty;
+            return Results.Redirect($"/account{target}");
+        }).AllowAnonymous();
+
+        // The same sign-in with the token in the path, for clients that drop the query
+        // string when opening links (e.g. some Android link handlers). Any remaining
+        // path segments carry the target page.
+        app.MapGet("/account/login/{token}/{**rest}", async (HttpContext context, AutoLoginTokens autoLogin, string token, string? rest, ILoggerFactory loggerFactory) =>
+        {
+            var to = rest is null ? null : "/" + rest;
+            var log = loggerFactory.CreateLogger("autologin");
+            var diagnostic = $"GET /account/login/{token} (path token) to={to ?? "(none)"} ua={context.Request.Headers.UserAgent} cookie={context.Request.Headers.Cookie}";
+            log.LogInformation("{Diagnostic}", diagnostic);
+            autoLogin.AppendDiagnostic(diagnostic);
+            if (await autoLogin.VerifyAsync(token, context.RequestAborted))
             {
                 await SignInAsync(context);
                 return Results.Redirect(SafeRedirectTarget(to));
