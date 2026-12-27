@@ -100,7 +100,7 @@
                         @foreach (var instance in _cwsInstances)
                         {
                             var label = $"Open Creative Writing Snippets: {instance.Name}";
-                            <a class="source-tile" href="@instance.BrowserUrl(new Uri(Navigation.Uri)).AbsoluteUri" target="_blank" rel="noopener noreferrer" aria-label="@label">
+                            <a class="source-tile" href="@instance.BrowserUrl" target="_blank" rel="noopener noreferrer" aria-label="@label">
                                 <SourceIconView Custom="@instance.Icon" DefaultIcon="/icons/cws.ico" />
                                 <span class="source-tile-name" title="@instance.Name">@instance.Name</span>
                             </a>
@@ -350,6 +350,7 @@
     {
         LibraryMediaType.TextEbook => "Text/Ebook",
         LibraryMediaType.RandomPlotGroup => "Random Plot Generator",
+        LibraryMediaType.Snippet => "Creative Writing Snippets",
         _ => type.ToString()
     };
 
@@ -389,6 +390,7 @@
         LibraryMediaType.Marker => Icons.Material.Outlined.Bookmark,
         LibraryMediaType.Note => Icons.Material.Outlined.Description,
         LibraryMediaType.RandomPlotGroup => Icons.Material.Outlined.Casino,
+        LibraryMediaType.Snippet => Icons.Material.Outlined.FormatQuote,
         _ => Icons.Material.Outlined.Image
     };
 
@@ -437,7 +439,7 @@
         _submittedQuery = _query.Trim();
         try
         {
-            _groups = await LibrarySearch.SearchAsync(_instances, _hydrusInstances, _submittedQuery, _lifetime.Token, localLibraries: _localLibraries, sort: _sort, swarmInstances: _swarmInstances, randomPlotInstances: _randomPlotInstances);
+            _groups = await LibrarySearch.SearchAsync(_instances, _hydrusInstances, _submittedQuery, _lifetime.Token, localLibraries: _localLibraries, sort: _sort, swarmInstances: _swarmInstances, randomPlotInstances: _randomPlotInstances, cwsInstances: _cwsInstances);
             ApplySort();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -517,7 +519,8 @@
             _hydrusInstances.Where(instance => !unavailable.Contains(("Hydrus", instance.Id))).ToArray(),
             _submittedQuery, _lifetime.Token, limit: limit, localLibraries: _localLibraries, sort: _sort,
             swarmInstances: _swarmInstances.Where(instance => !unavailable.Contains(("SwarmUI", instance.Id))).ToArray(),
-            randomPlotInstances: _randomPlotInstances.Where(instance => !unavailable.Contains(("Random Plot Generator", instance.Id))).ToArray());
+            randomPlotInstances: _randomPlotInstances.Where(instance => !unavailable.Contains(("Random Plot Generator", instance.Id))).ToArray(),
+            cwsInstances: _cwsInstances.Where(instance => !unavailable.Contains(("Creative Writing Snippets", instance.Id))).ToArray());
         var refreshed = groups.ToDictionary(group => (group.Provider, group.InstanceId, group.Category));
         return current.Select(original =>
         {
@@ -540,6 +543,7 @@
             "Comic Companion" => _comicCompanions.Count,
             "SwarmUI" => _swarmInstances.Count,
             "Random Plot Generator" => _randomPlotInstances.Count,
+            "Creative Writing Snippets" => _cwsInstances.Count,
             _ => 0
         };
         return instanceCount == 1 && string.Equals(source.Provider, source.InstanceName, StringComparison.OrdinalIgnoreCase)

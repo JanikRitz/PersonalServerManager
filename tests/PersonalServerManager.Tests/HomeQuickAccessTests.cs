@@ -62,9 +62,10 @@ public sealed class HomeQuickAccessTests
                 new RandomPlotInstance(randomPlotId, "Managed Random Plot", new Uri("http://127.0.0.1:5243/"),
                     InstallationFolder: "C:\\RandomPlot")
             ]);
+            var cwsId = Guid.NewGuid();
             var cwsStore = new FixtureCwsStore(
             [
-                new CwsInstance(Guid.NewGuid(), "Managed Snippets", new Uri("http://127.0.0.1:5163/"),
+                new CwsInstance(cwsId, "Managed Snippets", new Uri("http://127.0.0.1:5163/"),
                     new Uri("http://127.0.0.1:5288/"), true, InstallationFolder: "C:\\Cws")
             ]);
             var comicFolder = Path.Combine(folder.FullName, "comic");
@@ -123,7 +124,7 @@ public sealed class HomeQuickAccessTests
             Assert.Contains("aria-label=\"Open Random Plot Generator: Managed Random Plot\"", html);
             Assert.Contains($"href=\"/managed/randomplot/{randomPlotId:D}/\"", html);
             Assert.Contains("aria-label=\"Open Creative Writing Snippets: Managed Snippets\"", html);
-            Assert.Contains("href=\"http://manager.example:5163/\"", html);
+            Assert.Contains($"href=\"/managed/cws/{cwsId:D}/\"", html);
             Assert.Contains("src=\"/icons/cws.ico\"", html);
             Assert.Contains(">Managed Snippets</span>", html);
         }

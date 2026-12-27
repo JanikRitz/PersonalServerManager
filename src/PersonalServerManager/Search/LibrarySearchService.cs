@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using PersonalServerManager.CreativeWriting;
 using PersonalServerManager.Hydrus;
 using PersonalServerManager.LocalLibraries;
 using PersonalServerManager.Management;
@@ -9,7 +10,7 @@ using PersonalServerManager.SwarmUI;
 
 namespace PersonalServerManager.Search;
 
-public enum LibraryMediaType { Image, Video, Performer, Collection, TextEbook, Comic, Studio, Tag, Marker, Note, RandomPlotGroup }
+public enum LibraryMediaType { Image, Video, Performer, Collection, TextEbook, Comic, Studio, Tag, Marker, Note, RandomPlotGroup, Snippet }
 
 public enum LibrarySort { Default, TitleAscending, TitleDescending, DateNewest, DateOldest, Random }
 
@@ -49,7 +50,7 @@ public record LibraryTypeGroup(LibraryMediaType Type, IReadOnlyList<LibraryTypeI
 public sealed class LibrarySearchService(IStashGraphQlClient stashClient, IHydrusClient hydrusClient,
     LocalLibraryClient? localClient = null, ComicCompanionService? comicSettings = null,
     ComicCompanionClient? comicClient = null, ISwarmUIClient? swarmClient = null,
-    IRandomPlotClient? randomPlotClient = null)
+    IRandomPlotClient? randomPlotClient = null, ICwsClient? cwsClient = null)
 {
     private const int MaximumSwarmTitleLength = 120;
     private const int MaximumSwarmDescriptionLength = 4000;
@@ -105,7 +106,8 @@ public sealed class LibrarySearchService(IStashGraphQlClient stashClient, IHydru
         IReadOnlyList<LocalLibraryInstance>? localLibraries = null,
         LibrarySort sort = LibrarySort.Default,
         IReadOnlyList<SwarmUIInstance>? swarmInstances = null,
-        IReadOnlyList<RandomPlotInstance>? randomPlotInstances = null)
+        IReadOnlyList<RandomPlotInstance>? randomPlotInstances = null,
+        IReadOnlyList<CwsInstance>? cwsInstances = null)
     {
         if (limit is not (5 or 25))
         {
@@ -239,6 +241,21 @@ public sealed class LibrarySearchService(IStashGraphQlClient stashClient, IHydru
             }
         }
 
+        if (cwsClient is not null)
+        {
+            foreach (var instance in cwsInstances ?? [])
+            {
+                var kind = instance.IsManaged ? UriKind.Relative : UriKind.Absolute;
+                var browserUrl = new Uri(instance.BrowserUrl, kind);
+                tasks.Add(SearchBackendAsync(backend =>
+                [
+                    SearchGroupAsync(instance.Id, instance.Name, "Creative Writing Snippets", "Snippets", browserUrl,
+                        async token => SortItems((await cwsClient.GetSnippetsAsync(instance, capturedQuery, token))
+                            .Select(snippet => CwsItem(instance, snippet, kind)).ToArray(), sort).Take(limit).ToArray(), backend)
+                ]));
+            }
+        }
+
         if (comicSettings is not null && comicClient is not null)
         {
             tasks.Add(SearchComicsAsync(comicSettings, comicClient));
@@ -335,6 +352,23 @@ public sealed class LibrarySearchService(IStashGraphQlClient stashClient, IHydru
     private static bool IsBackendUnreachable(Exception exception) => exception is
         HttpRequestException { StatusCode: null or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout }
         or TaskCanceledException;
+
+    private static LibraryItem CwsItem(CwsInstance instance, CwsSnippet snippet, UriKind kind)
+    {
+        var text = snippet.Text ?? string.Empty;
+        var title = string.IsNullOrWhiteSpace(snippet.Source)
+            ? text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .FirstOrDefault(line => !string.IsNullOrWhiteSpace(line)) ?? "Untitled snippet"
+            : snippet.Source.Trim();
+        var detail = string.Join(" · ", new[] { snippet.Author, string.Join(", ", snippet.Tags) }
+            .Where(part => !string.IsNullOrWhiteSpace(part)));
+        return new LibraryItem(snippet.Id.ToString(CultureInfo.InvariantCulture), Truncate(title, 120), detail,
+            new Uri(instance.BrowserUrl + "edit-snippet/" + snippet.Id.ToString(CultureInfo.InvariantCulture), kind),
+            MediaType: LibraryMediaType.Snippet, Description: Truncate(text, 2000), CreatedAt: snippet.AddedDate)
+        {
+            ContentCount = snippet.Tags.Count
+        };
+    }
 
     private static LibraryItem SwarmItem(SwarmUIInstance instance, SwarmUIFile file)
     {

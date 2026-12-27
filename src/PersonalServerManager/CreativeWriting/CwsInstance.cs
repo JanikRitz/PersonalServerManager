@@ -18,9 +18,9 @@ public sealed record CwsInstance(Guid Id, string Name, Uri WebUiUrl, Uri McpUrl,
 
     public string? Icon { get; init; }
 
-    public Uri BrowserUrl(Uri managerUrl) => IsManaged
-        ? new UriBuilder(WebUiUrl) { Host = managerUrl.Host }.Uri
-        : WebUiUrl;
+    public string PathBase => $"/managed/cws/{Id:D}";
+    public Uri ApiBaseUrl => IsManaged ? new Uri($"http://127.0.0.1:{WebUiUrl.Port}{PathBase}/") : WebUiUrl;
+    public string BrowserUrl => IsManaged ? PathBase + "/" : WebUiUrl.AbsoluteUri;
 }
 
 public interface ICwsInstanceStore

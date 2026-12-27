@@ -1,4 +1,5 @@
 using System.Net;
+using PersonalServerManager.CreativeWriting;
 using PersonalServerManager.LocalLibraries;
 using PersonalServerManager.RandomPlot;
 using PersonalServerManager.Stash;
@@ -57,6 +58,14 @@ public static class ManagedServiceProxy
                 if (instance is not null && instance.Port is >= 1 and <= 65535)
                     upstream = new Uri($"http://127.0.0.1:{instance.Port}/");
             }
+            else if (provider == "cws")
+            {
+                var store = services.GetService<ICwsInstanceStore>();
+                var instance = store is null ? null : (await store.GetAllAsync(context.RequestAborted))
+                    .FirstOrDefault(item => item.Id == instanceId && item.IsManaged);
+                if (instance is not null)
+                    upstream = new Uri($"http://127.0.0.1:{instance.WebUiUrl.Port}/");
+            }
 
             if (upstream is null)
             {
@@ -66,7 +75,7 @@ public static class ManagedServiceProxy
 
             await forwarder.SendAsync(context, upstream.GetLeftPart(UriPartial.Authority), Client,
                 new ForwarderRequestConfig { ActivityTimeout = TimeSpan.FromMinutes(10) },
-                new ManagedTransformer(prefix, provider == "stash", provider == "randomplot", authorization));
+                new ManagedTransformer(prefix, provider == "stash", provider is "randomplot" or "cws", authorization));
         }).RequireAuthorization();
     }
 

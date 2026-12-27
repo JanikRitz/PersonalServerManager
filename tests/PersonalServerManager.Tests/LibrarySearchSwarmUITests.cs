@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using PersonalServerManager.CreativeWriting;
 using PersonalServerManager.Hydrus;
 using PersonalServerManager.RandomPlot;
 using PersonalServerManager.Search;
@@ -13,6 +14,63 @@ public sealed class LibrarySearchSwarmUITests
 {
     private static readonly SwarmUIInstance Instance =
         new(Guid.NewGuid(), "Swarm", new Uri("http://swarm.example:7801/"), SwarmUIInstance.DefaultSearchPaths);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SearchAsync_MapsAndSortsCwsSnippets(bool managed)
+    {
+        var instance = new CwsInstance(Guid.NewGuid(), "Writing", new Uri("https://example.test/base/"),
+            new Uri("https://example.test/mcp/"), managed, managed ? "installed" : null);
+        var date = DateTimeOffset.Parse("2025-01-02T03:04:05Z");
+        var client = new FakeCwsClient([
+            new(42, "Book", "Author", new string('x', 2100), ["Fantasy", "Magic"], date),
+            new(43, "", "", "\n  A first line  \nsecond line", [], date)
+        ]);
+        var service = new LibrarySearchService(new FakeStashClient(), new FakeHydrusClient(), cwsClient: client);
+        var group = Assert.Single(await service.SearchAsync([], [], " hero ", sort: LibrarySort.TitleAscending, cwsInstances: [instance]));
+        Assert.Equal("hero", client.Query);
+        Assert.Equal("Creative Writing Snippets", group.Provider);
+        Assert.Equal("Snippets", group.Category);
+        Assert.Equal(instance.BrowserUrl, group.SearchUrl!.OriginalString);
+        Assert.Equal(["A first line", "Book"], group.Items.Select(item => item.Title));
+        var item = group.Items[1];
+        Assert.Equal(instance.BrowserUrl + "edit-snippet/42", item.ItemUrl!.OriginalString);
+        Assert.Equal(!managed, item.ItemUrl.IsAbsoluteUri);
+        Assert.Equal(LibraryMediaType.Snippet, item.MediaType);
+        Assert.Equal("Author · Fantasy, Magic", item.Detail);
+        Assert.Equal(2000, item.Description!.Length);
+        Assert.Equal(date, item.CreatedAt);
+        Assert.Equal(2, item.ContentCount);
+    }
+
+    [Fact]
+    public async Task SearchAsync_LimitsSortedCwsSnippetsAndHandlesMissingText()
+    {
+        var instance = new CwsInstance(Guid.NewGuid(), "Writing", new Uri("https://example.test/"),
+            new Uri("https://example.test/mcp/"), false);
+        var snippets = Enumerable.Range(1, 7).Reverse()
+            .Select(index => new CwsSnippet(index, $"Title {index}", "", "", [], DateTimeOffset.UtcNow))
+            .Append(new CwsSnippet(8, "", "", null!, [], DateTimeOffset.UtcNow)).ToArray();
+        var service = new LibrarySearchService(new FakeStashClient(), new FakeHydrusClient(), cwsClient: new FakeCwsClient(snippets));
+        var group = Assert.Single(await service.SearchAsync([], [], "query", sort: LibrarySort.TitleAscending, cwsInstances: [instance]));
+        Assert.Equal(["Title 1", "Title 2", "Title 3", "Title 4", "Title 5"], group.Items.Select(item => item.Title));
+
+        group = Assert.Single(await service.SearchAsync([], [], "query", sort: LibrarySort.TitleDescending, cwsInstances: [instance]));
+        var untitled = Assert.Single(group.Items, item => item.Id == "8");
+        Assert.Equal("Untitled snippet", untitled.Title);
+        Assert.Equal("", untitled.Description);
+    }
+
+    private sealed class FakeCwsClient(IReadOnlyList<CwsSnippet> snippets) : ICwsClient
+    {
+        public string? Query { get; private set; }
+        public Task<IReadOnlyList<CwsSnippet>> GetSnippetsAsync(CwsInstance instance, string query, CancellationToken cancellationToken = default)
+        {
+            Query = query;
+            return Task.FromResult(snippets);
+        }
+    }
 
     [Theory]
     [InlineData(false)]

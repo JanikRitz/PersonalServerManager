@@ -215,6 +215,8 @@ public sealed class ManagedBackendService(
                 startInfo.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
                 startInfo.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
             }
+            if (cws is not null)
+                startInfo.Environment["PSM_PATH_BASE"] = cws.PathBase;
             if (randomPlot is not null)
             {
                 if (randomPlot.DataFilePath is not null)

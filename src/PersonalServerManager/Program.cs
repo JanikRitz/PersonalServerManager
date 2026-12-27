@@ -125,6 +125,8 @@ builder.Services.AddSingleton<IRandomPlotInstanceStore>(_ => new JsonRandomPlotI
 builder.Services.AddHttpClient<IRandomPlotClient, RandomPlotClient>(client => client.Timeout = TimeSpan.FromSeconds(15))
     .ConfigurePrimaryHttpMessageHandler(PreviewService.CreateHttpHandler);
 builder.Services.AddSingleton<ICwsInstanceStore>(_ => new JsonCwsInstanceStore(Path.Combine(dataDirectory, "cws-instances.json")));
+builder.Services.AddHttpClient<ICwsClient, CwsClient>(client => client.Timeout = TimeSpan.FromSeconds(15))
+    .ConfigurePrimaryHttpMessageHandler(PreviewService.CreateHttpHandler);
 builder.Services.AddSingleton(services => new ManagedBackendService(
     services.GetRequiredService<IStashInstanceStore>(), services.GetRequiredService<IHydrusInstanceStore>(),
     services.GetRequiredService<ILogger<ManagedBackendService>>(), services.GetRequiredService<ISwarmUIInstanceStore>(),

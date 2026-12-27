@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using PersonalServerManager.CreativeWriting;
 using PersonalServerManager.LocalLibraries;
 using PersonalServerManager.Management;
 using PersonalServerManager.RandomPlot;
@@ -79,12 +80,19 @@ public sealed class ManagedServiceProxyTests
         var externalRandom = new RandomPlotInstance(Guid.NewGuid(), "External", upstreamAddress);
         await randomStore.SaveAsync(random);
         await randomStore.SaveAsync(externalRandom);
+        File.WriteAllText(Path.Combine(randomFolder.FullName, CwsInstance.ExecutableName), "");
+        var cwsStore = new JsonCwsInstanceStore(Path.Combine(randomFolder.FullName, "cws.json"));
+        var cws = new CwsInstance(Guid.NewGuid(), "Writing", upstreamAddress, new Uri("http://127.0.0.1:5288/"), true, randomFolder.FullName);
+        var externalCws = cws with { Id = Guid.NewGuid(), IsManaged = false, InstallationFolder = null };
+        await cwsStore.SaveAsync(cws);
+        await cwsStore.SaveAsync(externalCws);
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddSingleton<IStashInstanceStore>(new FixtureStashStore(managed, external));
         builder.Services.AddSingleton<ILocalLibraryStore>(libraries);
         builder.Services.AddSingleton<IRandomPlotInstanceStore>(randomStore);
+        builder.Services.AddSingleton<ICwsInstanceStore>(cwsStore);
         builder.Services.AddSingleton(serviceProvider => new ManagedCalibreServer(
             Path.Combine(Path.GetTempPath(), $"psm-calibre-{Guid.NewGuid():N}.json"), libraries,
             serviceProvider.GetRequiredService<ILogger<ManagedCalibreServer>>()));
@@ -183,6 +191,24 @@ public sealed class ManagedServiceProxyTests
         Assert.Equal("public.example:8443", randomSocketForwardedHost);
         await randomSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "", cancellation.Token);
 
+        var cwsPath = $"/managed/cws/{cws.Id:D}";
+        http.DefaultRequestHeaders.Remove("X-Fixture-Authorization");
+        using var unauthorizedCws = await http.GetAsync($"{cwsPath}/api/snippets");
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorizedCws.StatusCode);
+        http.DefaultRequestHeaders.Add("X-Fixture-Authorization", "yes");
+        using var cwsResponse = await http.GetAsync($"{cwsPath}/api/snippets?query=hello");
+        Assert.Equal(HttpStatusCode.OK, cwsResponse.StatusCode);
+        var cwsRequest = await cwsResponse.Content.ReadFromJsonAsync<UpstreamRequest>();
+        Assert.Equal($"{cwsPath}/api/snippets", cwsRequest!.Path);
+        Assert.Equal("?query=hello", cwsRequest.Query);
+        Assert.Equal($"127.0.0.1:{upstreamAddress.Port}", cwsRequest.Host);
+        Assert.Equal("", cwsRequest.ForwardedPrefix);
+        Assert.Equal("public.example:8443", cwsRequest.ForwardedHost);
+        using var externalCwsResponse = await http.GetAsync($"/managed/cws/{externalCws.Id:D}/");
+        Assert.Equal(HttpStatusCode.NotFound, externalCwsResponse.StatusCode);
+        using var missingCwsResponse = await http.GetAsync($"/managed/cws/{Guid.NewGuid():D}/");
+        Assert.Equal(HttpStatusCode.NotFound, missingCwsResponse.StatusCode);
+
         var comicFolder = Directory.CreateTempSubdirectory("psm-comic-proxy-");
         try
         {
@@ -210,7 +236,7 @@ public sealed class ManagedServiceProxyTests
             Assert.Equal(HttpStatusCode.NotFound, externalComicResponse.StatusCode);
             using var missingComicResponse = await http.GetAsync($"/managed/comiccompanion/{Guid.NewGuid():D}/");
             Assert.Equal(HttpStatusCode.NotFound, missingComicResponse.StatusCode);
-            Assert.Equal(5, Volatile.Read(ref upstreamRequests));
+            Assert.Equal(6, Volatile.Read(ref upstreamRequests));
         }
         finally
         {

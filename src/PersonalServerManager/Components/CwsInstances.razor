@@ -48,7 +48,7 @@
             <ManagedBackendControls @key="selected.Id" InstanceId="@selected.Id" SettingsOnly="true" Disabled="@(_busy || _editing)" StartWithApp="@selected.StartWithApp" StartWithAppChanged="enabled => SaveAutostartAsync(selected, enabled)" />
         }
         <div class="detail-actions">
-            <a href="@selected.BrowserUrl(new Uri(Navigation.Uri)).AbsoluteUri" target="_blank" rel="noopener noreferrer" aria-label="@($"Open Creative Writing Snippets {selected.Name}")"><MudIcon Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small" /> Open</a>
+            <a href="@selected.BrowserUrl" target="_blank" rel="noopener noreferrer" aria-label="@($"Open Creative Writing Snippets {selected.Name}")"><MudIcon Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small" /> Open</a>
             <button type="button" disabled="@_busy" @onclick="() => OpenEditor(selected)"><MudIcon Icon="@Icons.Material.Filled.Edit" Size="Size.Small" /> Edit</button>
             <button type="button" disabled="@_busy" @onclick="() => RemoveAsync(selected)"><MudIcon Icon="@Icons.Material.Filled.DeleteOutline" Size="Size.Small" /> Remove</button>
         </div>

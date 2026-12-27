@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using PersonalServerManager.CreativeWriting;
 using PersonalServerManager.Hydrus;
@@ -21,20 +23,34 @@ public sealed class CwsTests : IDisposable
         return port;
     }
 
-    [Theory]
-    [InlineData("http://192.168.1.25:5289/backends", "192.168.1.25")]
-    [InlineData("https://server.example:5289/backends", "server.example")]
-    [InlineData("http://localhost:5289/backends", "localhost")]
-    public void ManagedBrowserUrlUsesManagerHost(string managerUrl, string expectedHost)
+    [Fact]
+    public void BrowserAndApiUrlsUseManagedProxyOrExternalUrl()
     {
         var instance = CreateManagedInstance("Managed");
-        var browserUrl = instance.BrowserUrl(new Uri(managerUrl));
-        Assert.Equal(expectedHost, browserUrl.Host);
-        Assert.Equal(instance.WebUiUrl.Port, browserUrl.Port);
-        Assert.Equal(Uri.UriSchemeHttp, browserUrl.Scheme);
-        Assert.Equal(instance.WebUiUrl, (instance with { IsManaged = false }).BrowserUrl(new Uri(managerUrl)));
+        Assert.Equal($"/managed/cws/{instance.Id:D}/", instance.BrowserUrl);
+        Assert.Equal($"http://127.0.0.1:{instance.WebUiUrl.Port}{instance.BrowserUrl}", instance.ApiBaseUrl.AbsoluteUri);
         var external = CreateExternalInstance("External");
-        Assert.Equal(external.WebUiUrl, external.BrowserUrl(new Uri(managerUrl)));
+        Assert.Equal(external.WebUiUrl.AbsoluteUri, external.BrowserUrl);
+        Assert.Equal(external.WebUiUrl, external.ApiBaseUrl);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClientRequestsSnippetsAndDeserializesResponse(bool managed)
+    {
+        var instance = managed ? CreateManagedInstance("Managed") : CreateExternalInstance("External") with { WebUiUrl = new Uri("https://example.test/base/") };
+        var handler = new FixtureHandler();
+        using var http = new HttpClient(handler);
+        var snippets = await new CwsClient(http).GetSnippetsAsync(instance, "a & b/?");
+        Assert.Equal(new Uri(instance.ApiBaseUrl, "api/snippets?query=a%20%26%20b%2F%3F").AbsoluteUri, handler.RequestUri!.AbsoluteUri);
+        var snippet = Assert.Single(snippets);
+        Assert.Equal(42, snippet.Id);
+        Assert.Equal("Book", snippet.Source);
+        Assert.Equal("Writer", snippet.Author);
+        Assert.Equal("Text", snippet.Text);
+        Assert.Equal(["Fantasy", "Magic"], snippet.Tags);
+        Assert.Equal(DateTimeOffset.Parse("2025-01-02T03:04:05Z"), snippet.AddedDate);
     }
 
     [Fact]
@@ -119,6 +135,7 @@ public sealed class CwsTests : IDisposable
             Assert.Equal(Path.Combine(_folder, CwsInstance.ExecutableName), launched.FileName);
             Assert.Equal(_folder, launched.WorkingDirectory);
             Assert.Empty(launched.ArgumentList);
+            Assert.Equal(instance.PathBase, launched.Environment["PSM_PATH_BASE"]);
             Assert.True(service.GetStatus(instance.Id).IsRunning);
         }
         finally
@@ -222,6 +239,19 @@ public sealed class CwsTests : IDisposable
 
     private JsonHydrusInstanceStore CreateHydrusStore() => new(Path.Combine(_folder, "hydrus.json"),
         new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider().CreateProtector("test"));
+
+    private sealed class FixtureHandler : HttpMessageHandler
+    {
+        public Uri? RequestUri { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestUri = request.RequestUri;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""[{"id":42,"source":"Book","author":"Writer","text":"Text","tags":["Fantasy","Magic"],"addedDate":"2025-01-02T03:04:05Z"}]""", Encoding.UTF8, "application/json")
+            });
+        }
+    }
 
     public void Dispose() => Directory.Delete(_folder, true);
 }
