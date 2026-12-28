@@ -154,8 +154,8 @@
                         @foreach (var tile in LandingTiles())
                         {
                             var draft = GetTileDraft(tile);
-                            var inputId = $"tile-icon-{tile.Type.Replace(" ", "-")}-{tile.Id:N}";
-                            <form class="tile-editor" @key="(tile.Type, tile.Id)" @onsubmit="() => SaveTileIconAsync(tile, draft)" @onsubmit:preventDefault="true">
+                            var inputId = $"tile-icon-{tile.Type.Replace(" ", "-")}-{tile.Id:N}-{tile.Folder}";
+                            <form class="tile-editor" @key="(tile.Type, tile.Id, tile.Folder)" @onsubmit="() => SaveTileIconAsync(tile, draft)" @onsubmit:preventDefault="true">
                                 <span class="tile-preview" aria-hidden="true">
                                     <span class="tile-preview-icon">
                                         <SourceIconView @key="draft.ImageVersion" Custom="@draft.Value" DefaultIcon="@tile.DefaultIcon" />
@@ -238,7 +238,8 @@
     private IReadOnlyList<RandomPlotInstance> _randomPlotInstances = [];
     private IReadOnlyList<CwsInstance> _cwsInstances = [];
     private IReadOnlyList<ComicCompanionSettings> _comicCompanions = [];
-    private readonly Dictionary<(string Type, Guid Id), TileDraft> _tileDrafts = [];
+    private readonly Dictionary<(string Type, Guid Id, int Folder), TileDraft> _tileDrafts = [];
+    private readonly SemaphoreSlim _calibreIconGate = new(1, 1);
     private readonly Dictionary<string, string> _tileLoadErrors = [];
     private static readonly string[] IconSuggestions =
         ["Movie", "MenuBook", "Brush", "Casino", "AutoStories", "Photo", "Palette", "SmartToy",
@@ -273,7 +274,7 @@
     private bool _disposed;
     private bool _scrollToDetails;
 
-    private sealed record LandingTile(string Type, Guid Id, string Name, string DefaultIcon, string? Icon);
+    private sealed record LandingTile(string Type, Guid Id, string Name, string DefaultIcon, string? Icon, int Folder = 0);
     private sealed class TileDraft(string? icon)
     {
         public string Value { get; set; } = icon ?? string.Empty;
@@ -288,7 +289,10 @@
         _instances.Select(item => new LandingTile("Stash", item.Id, item.Name, "/icons/stash.png", item.Icon))
             .Concat(_swarmInstances.Select(item => new LandingTile("SwarmUI", item.Id, item.Name, "/icons/swarmui.ico", item.Icon)))
             .Concat(_localLibraries.Where(item => item.IsCalibre && (item.IsManaged || item.ContentServerUrl is not null))
-                .Select(item => new LandingTile("Calibre", item.Id, item.Name, "/icons/calibre.svg", item.Icon)))
+                .SelectMany(item => Enumerable.Range(0, item.IsManaged ? item.RootPaths.Count : 1)
+                    .Select(folder => new LandingTile("Calibre", item.Id,
+                        item.IsManaged ? Path.GetFileName(Path.TrimEndingDirectorySeparator(item.RootPaths[folder])) : item.Name,
+                        "/icons/calibre.svg", item.LibraryIcon(folder), folder))))
             .Concat(_comicCompanions.Where(item => item.EffectiveBrowserUrl is not null)
                 .Select(item => new LandingTile("Comic Companion", item.Id, item.Name, "/icons/comic.ico", item.Icon)))
             .Concat(_randomPlotInstances.Select(item => new LandingTile("Random Plot Generator", item.Id, item.Name, "/icons/randomplot.ico", item.Icon)))
@@ -296,7 +300,7 @@
 
     private TileDraft GetTileDraft(LandingTile tile)
     {
-        var key = (tile.Type, tile.Id);
+        var key = (tile.Type, tile.Id, tile.Folder);
         if (!_tileDrafts.TryGetValue(key, out var draft))
             _tileDrafts[key] = draft = new TileDraft(tile.Icon);
         else if (!draft.Saving && draft.Value == draft.Saved && draft.Error is null)
@@ -314,7 +318,8 @@
             if (file.Size > TileImageStore.MaxSize)
                 throw new InvalidDataException("Image must be no larger than 2 MB.");
             await using var stream = file.OpenReadStream(TileImageStore.MaxSize, _token);
-            var path = await TileImages.SaveAsync(tile.Id, file.ContentType, file.Size, stream, _token);
+            var uploadKey = tile.Type == "Calibre" ? LocalLibraryInstance.LibraryUploadKey(tile.Id, tile.Folder) : tile.Id;
+            var path = await TileImages.SaveAsync(uploadKey, file.ContentType, file.Size, stream, _token);
             draft.Value = path;
             draft.ImageVersion++;
             await SaveTileIconAsync(tile, draft);
@@ -356,13 +361,23 @@
                         _swarmEditor?.UpdateIcon(tile.Id, icon);
                         break;
                     case "Calibre":
-                        var library = (await LocalStore.GetAllAsync(_token)).FirstOrDefault(item => item.Id == tile.Id)
-                            ?? throw new InvalidDataException("This instance no longer exists.");
-                        library = library with { Icon = icon };
-                        await LocalStore.UpdateAsync(library, _token);
-                        _localLibraries = _localLibraries.Select(item => item.Id == tile.Id ? library : item).ToArray();
-                        _calibreEditor?.UpdateIcon(tile.Id, icon);
-                        _notesEditor?.UpdateIcon(tile.Id, icon);
+                        await _calibreIconGate.WaitAsync(_token);
+                        try
+                        {
+                            var library = (await LocalStore.GetAllAsync(_token)).FirstOrDefault(item => item.Id == tile.Id)
+                                ?? throw new InvalidDataException("This instance no longer exists.");
+                            if (tile.Folder >= library.RootPaths.Count)
+                                throw new InvalidDataException("This library folder no longer exists.");
+                            var icons = library.LibraryIcons?.ToList() ?? [];
+                            while (icons.Count <= tile.Folder) icons.Add(null);
+                            icons[tile.Folder] = icon;
+                            library = library with { LibraryIcons = icons };
+                            await LocalStore.UpdateAsync(library, _token);
+                            _localLibraries = _localLibraries.Select(item => item.Id == tile.Id ? library : item).ToArray();
+                            _calibreEditor?.UpdateLibraryIcons(tile.Id, icons);
+                            _notesEditor?.UpdateLibraryIcons(tile.Id, icons);
+                        }
+                        finally { _calibreIconGate.Release(); }
                         break;
                     case "Comic Companion":
                         var comic = (await ComicCompanion.GetAllAsync(_token)).FirstOrDefault(item => item.Id == tile.Id)

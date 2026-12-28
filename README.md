@@ -23,8 +23,9 @@ cookie, antiforgery protection, and a per-IP request limit.
 
 The main page is a focused library search, with larger quick-access tiles for configured
 backend web interfaces below the search bar until a search is submitted. Tiles default
-to each application's own icon or logo; per-instance overrides in **Landing page tiles**
-accept a Material icon name, emoji, image URL/path, or a per-instance image upload. Use the
+to each application's own icon or logo; per-instance overrides (per library folder for
+Calibre) in **Landing page tiles** accept a Material icon name, emoji, image URL/path,
+or an image upload. Use the
 gear icon to open **Server Management** (`/backends`), where Stash, Hydrus, SwarmUI, Calibre, Notes, Comic
 Companion, RandomPlotGenerator, Creative Writing Snippets, and LLM / AI
 instances are grouped by backend. Select an instance to see its details
@@ -349,6 +350,10 @@ plain-text excerpts with an expandable full description when available. SQLite u
 immutable reads; uncheckpointed WAL changes are not visible.
 Keep the library stable while searching; use a read-only snapshot if another
 process is actively editing it. Search and reading never change metadata or book files.
+
+Each Calibre library folder has a landing tile linking directly to its book list
+(`#library_id=...&panel=book_list`). Configure per-library
+icons and uploads in **Landing page tiles**. Icons follow folder order when paths are edited.
 
 Expanded local groups link to an authenticated, paginated source view. File and
 cover routes also require sign-in, reject path traversal/reparse points, and

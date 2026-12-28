@@ -103,6 +103,65 @@ public sealed class LocalLibraryStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task PerLibraryIconsRoundTripWithSparseEntriesAndNullCollections()
+    {
+        var store = new JsonLocalLibraryStore(Path.Combine(_root, "instances.json"));
+        var configured = new LocalLibraryInstance(Guid.NewGuid(), "Configured", _root, LocalLibraryKind.Calibre)
+        {
+            AdditionalRootPaths = [Path.Combine(_root, "First"), Path.Combine(_root, "Second"), Path.Combine(_root, "Third")],
+            LibraryIcons = ["/icons/first.svg", null, "/icons/third.svg"]
+        };
+        var defaults = new LocalLibraryInstance(Guid.NewGuid(), "Defaults", _root, LocalLibraryKind.Calibre);
+
+        await store.SaveAsync(configured);
+        await store.SaveAsync(defaults);
+
+        var restored = await store.GetAllAsync();
+        var restoredConfigured = Assert.Single(restored, instance => instance.Id == configured.Id);
+        Assert.Equal(new string?[] { "/icons/first.svg", null, "/icons/third.svg" }, restoredConfigured.LibraryIcons);
+        Assert.Equal("/icons/first.svg", restoredConfigured.LibraryIcon(0));
+        Assert.Null(restoredConfigured.LibraryIcon(1));
+        Assert.Equal("/icons/third.svg", restoredConfigured.LibraryIcon(2));
+        Assert.Null(restoredConfigured.LibraryIcon(3));
+        Assert.Null(restoredConfigured.LibraryIcon(-1));
+        Assert.Null(Assert.Single(restored, instance => instance.Id == defaults.Id).LibraryIcons);
+    }
+
+    [Fact]
+    public void LibraryUploadKeysAreStableAndDistinct()
+    {
+        var id = Guid.NewGuid();
+        var key = LocalLibraryInstance.LibraryUploadKey(id, 0);
+        Assert.Equal(key, LocalLibraryInstance.LibraryUploadKey(id, 0));
+        Assert.NotEqual(key, LocalLibraryInstance.LibraryUploadKey(id, 1));
+        Assert.NotEqual(key, LocalLibraryInstance.LibraryUploadKey(Guid.NewGuid(), 0));
+    }
+
+    [Theory]
+    [InlineData(false, "https://calibre.example:8081/base/#library_id=Books%20%26%20Comics&panel=book_list")]
+    [InlineData(true, "/base/#library_id=Books%20%26%20Comics&panel=book_list")]
+    public void BookListHrefEscapesLibraryIdsForExternalAndManagedServers(bool isManaged, string expected)
+    {
+        var href = LocalLibraryInstance.GetBookListHref(
+            new Uri("https://calibre.example:8081/base/"), "Books & Comics", isManaged);
+
+        Assert.Equal(expected, href);
+    }
+
+    [Theory]
+    [InlineData(null, false, "https://calibre.example:8081/base/")]
+    [InlineData("", false, "https://calibre.example:8081/base/")]
+    [InlineData(null, true, "/base/")]
+    [InlineData("", true, "/base/")]
+    public void BookListHrefOmitsMissingLibraryId(string? libraryId, bool isManaged, string expected)
+    {
+        var href = LocalLibraryInstance.GetBookListHref(
+            new Uri("https://calibre.example:8081/base/"), libraryId, isManaged);
+
+        Assert.Equal(expected, href);
+    }
+
+    [Fact]
     public async Task SavesUpdatesAndRemovesWithConcurrentSaves()
     {
         var store = new JsonLocalLibraryStore(Path.Combine(_root, "instances.json"));

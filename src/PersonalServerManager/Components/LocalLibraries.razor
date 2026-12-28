@@ -172,7 +172,7 @@
         <div class="detail-actions">
             @if (reader.ContentServerUrl is not null)
             {
-                <a class="icon-button" href="@(selected.IsManaged ? reader.ContentServerUrl.PathAndQuery : reader.ContentServerUrl.ToString())" target="_blank" rel="noopener noreferrer" title="Open Calibre Content Server" aria-label="@($"Open Calibre Content Server for {selected.Name}")"><MudIcon Icon="@Icons.Material.Filled.OpenInNew" /></a>
+                <a class="icon-button" href="@LocalLibraryInstance.GetBookListHref(reader.ContentServerUrl, reader.ContentServerLibraryId, selected.IsManaged)" target="_blank" rel="noopener noreferrer" title="Open Calibre Content Server" aria-label="@($"Open Calibre Content Server for {selected.Name}")"><MudIcon Icon="@Icons.Material.Filled.OpenInNew" /></a>
             }
             <button class="icon-button" type="button" title="Edit local library" aria-label="@($"Edit local library {selected.Name}")" disabled="@(_busy || _calibreBusy || _loading || _editing)" @onclick="() => EditLibrary(selected)"><MudIcon Icon="@Icons.Material.Filled.Edit" aria-hidden="true" /></button>
             <button class="icon-button remove-button" type="button" title="Remove local library" aria-label="@($"Remove local library {selected.Name}")" disabled="@(_busy || _calibreBusy || _loading || _editing)" @onclick="() => RemoveAsync(selected)"><MudIcon Icon="@Icons.Material.Filled.DeleteOutline" aria-hidden="true" /></button>
@@ -196,6 +196,11 @@
     public void UpdateIcon(Guid id, string? icon)
     {
         _instances = _instances.Select(instance => instance.Id == id ? instance with { Icon = icon } : instance).ToArray();
+        StateHasChanged();
+    }
+    public void UpdateLibraryIcons(Guid id, IReadOnlyList<string?>? icons)
+    {
+        _instances = _instances.Select(instance => instance.Id == id ? instance with { LibraryIcons = icons } : instance).ToArray();
         StateHasChanged();
     }
     private ElementReference _heading;
@@ -570,7 +575,7 @@
             _draftKind == LocalLibraryKind.Notes && _draftAutoGitPull,
             _draftKind == LocalLibraryKind.Notes ? _draftHydrusId : null,
             _draftKind == LocalLibraryKind.Notes ? _draftStashId : null,
-            additionalPaths is { Length: > 0 } ? additionalPaths : null, existing?.Icon);
+            additionalPaths is { Length: > 0 } ? additionalPaths : null, existing?.Icon, existing?.LibraryIcons);
         if (!instance.HasValidReaderConfiguration())
         {
             _editorError = "Enter both a Content Server library ID and an HTTP or HTTPS URL without credentials, a query, or a fragment.";

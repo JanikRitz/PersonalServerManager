@@ -118,7 +118,7 @@ public sealed class HomeQuickAccessTests
             Assert.Contains("aria-label=\"Open SwarmUI: LAN Swarm\"", html);
             Assert.Contains("href=\"http://manager.example:7801/\"", html);
             Assert.Contains("aria-label=\"Open Calibre: Books\"", html);
-            Assert.Contains("href=\"https://calibre.example:8081/\"", html);
+            Assert.Contains("href=\"https://calibre.example:8081/#library_id=default&amp;panel=book_list\"", html);
             Assert.Contains("aria-label=\"Open Comic Companion: Managed Comics\"", html);
             Assert.Contains($"href=\"/managed/comiccompanion/{comicId:D}/\"", html);
             Assert.Contains("aria-label=\"Open Random Plot Generator: Managed Random Plot\"", html);
@@ -153,6 +153,30 @@ public sealed class HomeQuickAccessTests
             comicCompanion: null);
 
         Assert.Matches($"(?s)aria-label=\"Open Stash: Uploaded Icon Stash\"[^>]*>\\s*<img[^>]*src=\"{imagePath}\"[^>]*>\\s*<span[^>]*>Uploaded Icon Stash</span>", html);
+    }
+
+    [Fact]
+    public async Task ExternalCalibreLibraryTileRendersItsCustomLibraryIcon()
+    {
+        var library = new LocalLibraryInstance(Guid.NewGuid(), "Remote Books", "", LocalLibraryKind.Calibre,
+            new Uri("https://calibre.example:8081/"), "default")
+        {
+            LibraryIcons = ["/icons/remote-books.png"]
+        };
+        var html = await RenderHomeAsync(
+            new FixtureStashStore([]),
+            new FixtureHydrusStore([]),
+            new FixtureHydrusClient(),
+            new FixtureLocalLibraryStore([library]),
+            new FixtureSwarmStore([]),
+            new FixtureRandomPlotStore([]),
+            new FixtureCwsStore([]),
+            comicCompanion: null);
+        var href = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(
+            "https://calibre.example:8081/#library_id=default&panel=book_list");
+
+        Assert.Matches($"(?s)<a class=\"source-tile\" href=\"{System.Text.RegularExpressions.Regex.Escape(href)}\"[^>]*>\\s*<img[^>]*src=\"/icons/remote-books.png\"[^>]*>",
+            html);
     }
 
     [Fact]

@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace PersonalServerManager.LocalLibraries;
 
 public enum LocalLibraryKind { Notes, CalibreText, CalibreComic, Calibre }
@@ -6,7 +9,8 @@ public sealed record LocalLibraryInstance(Guid Id, string Name, string RootPath,
     Uri? ContentServerUrl = null, string? ContentServerLibraryId = null,
     int ManagedPort = 8080, bool StartWithApp = false, string? CalibreInstallationFolder = null,
     bool AutoGitPull = false, Guid? HydrusInstanceId = null, Guid? StashInstanceId = null,
-    IReadOnlyList<string>? AdditionalRootPaths = null, string? Icon = null)
+    IReadOnlyList<string>? AdditionalRootPaths = null, string? Icon = null,
+    IReadOnlyList<string?>? LibraryIcons = null)
 {
     public const int MaximumAdditionalRootPaths = 20;
 
@@ -17,6 +21,20 @@ public sealed record LocalLibraryInstance(Guid Id, string Name, string RootPath,
     /// <summary>All library folders of this instance; index 0 is <see cref="RootPath"/>.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<string> RootPaths => [RootPath, .. AdditionalRootPaths ?? []];
+
+    public string? LibraryIcon(int folder) =>
+        folder >= 0 && LibraryIcons is not null && folder < LibraryIcons.Count ? LibraryIcons[folder] : null;
+
+    public static Guid LibraryUploadKey(Guid instanceId, int folder) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes($"{instanceId:N}:{folder}")).AsSpan(0, 16));
+
+    public static string GetBookListHref(Uri uri, string? libraryId, bool managed)
+    {
+        var baseUrl = managed ? uri.PathAndQuery : uri.ToString();
+        return string.IsNullOrEmpty(libraryId)
+            ? baseUrl
+            : $"{baseUrl}#library_id={Uri.EscapeDataString(libraryId)}&panel=book_list";
+    }
 
     public bool HasValidReaderConfiguration() =>
         ContentServerUrl is null && ContentServerLibraryId is null ||

@@ -50,7 +50,8 @@
             @if (!_searchHasRun && _configurationLoaded)
             {
                 var calibreLibraries = _localLibraries.Where(instance => instance.IsCalibre)
-                    .Select(instance => (Instance: instance, Reader: Calibre.WithReaderConnection(instance)))
+                    .SelectMany(instance => Enumerable.Range(0, instance.RootPaths.Count)
+                        .Select(folder => (Instance: instance, Folder: folder, Reader: Calibre.WithReaderConnection(instance, folder))))
                     .Where(item => item.Reader.ContentServerUrl is not null).ToArray();
                 var comics = _comicCompanions.Where(instance => instance.EffectiveBrowserUrl is not null).ToArray();
                 @if (_instances.Count > 0 || _swarmInstances.Count > 0 || calibreLibraries.Length > 0 || comics.Length > 0 || _randomPlotInstances.Count > 0 || _cwsInstances.Count > 0)
@@ -74,11 +75,11 @@
                         }
                         @foreach (var item in calibreLibraries)
                         {
-                            var label = $"Open Calibre: {item.Instance.Name}";
+                            var label = item.Instance.IsManaged ? Path.GetFileName(Path.TrimEndingDirectorySeparator(item.Instance.RootPaths[item.Folder])) : item.Instance.Name;
                             var url = item.Reader.ContentServerUrl!;
-                            <a class="source-tile" href="@(item.Instance.IsManaged ? url.PathAndQuery : url.ToString())" target="_blank" rel="noopener noreferrer" aria-label="@label">
-                                <SourceIconView Custom="@item.Instance.Icon" DefaultIcon="/icons/calibre.svg" />
-                                <span class="source-tile-name" title="@item.Instance.Name">@item.Instance.Name</span>
+                            <a class="source-tile" href="@LocalLibraryInstance.GetBookListHref(url, item.Reader.ContentServerLibraryId, item.Instance.IsManaged)" target="_blank" rel="noopener noreferrer" aria-label="@($"Open Calibre: {label}")">
+                                <SourceIconView Custom="@item.Instance.LibraryIcon(item.Folder)" DefaultIcon="/icons/calibre.svg" />
+                                <span class="source-tile-name" title="@label">@label</span>
                             </a>
                         }
                         @foreach (var instance in comics)
