@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 
 namespace PersonalServerManager.LocalLibraries;
 
-public sealed class CalibreCoverWriter(ManagedCalibreServer? managedCalibre = null)
+public sealed class CalibreCoverWriter(ManagedCalibreServer? managedCalibre = null, Func<string, Process[]>? findProcesses = null)
 {
     private const int MaximumImageBytes = 32 * 1024 * 1024;
     private const string ImageCheck = """
@@ -136,11 +136,11 @@ public sealed class CalibreCoverWriter(ManagedCalibreServer? managedCalibre = nu
         return (folder, bookId);
     }
 
-    private static void EnsureCalibreStopped()
+    private void EnsureCalibreStopped()
     {
         foreach (var name in CalibreProcesses)
         {
-            var processes = Process.GetProcessesByName(name);
+            var processes = (findProcesses ?? Process.GetProcessesByName)(name);
             try
             {
                 if (processes.Length != 0)

@@ -23,8 +23,17 @@ Each process has a stable configuration directory under the manager's data direc
 otherwise prevent the second server from starting. The launcher sets
 `CALIBRE_NO_SI_DANGER_DANGER=1` only in that child process, together with the
 read-only server flags. Duplicate managed library roots are rejected. This bypass
-must not be reused to run concurrent writers against a library; keep libraries
-stable while serving them.
+must not be reused to run concurrent writers against a library. While a server
+runs, write only through it: it does not notice changes made directly to the
+library folder.
+
+For local scripts, the manager writes `writer.json` to that configuration directory
+once the server is ready and deletes it when the server stops. It contains
+`processId`, `url`, `username`, `password`, and `libraries` (library folder to
+library ID). Pass `<url>#<library ID>` to `calibredb --with-library`. The password
+is plaintext, as in `server-users.sqlite` beside it, and changes on every start. The
+file can outlive a crash, so check that `processId` is still a running
+`calibre-server.exe`.
 
 The manager stops only its own launched processes on normal shutdown, never
 adopts existing processes, and refuses an occupied Calibre port. Unlike the
@@ -42,8 +51,9 @@ Supported text formats such as EPUB/PDF produce Text/Ebook results; supported
 comic archives such as CBZ/CBR produce Comic results. A mixed-format book appears
 in both categories, without conversion.
 
-Managed Calibre binds to `127.0.0.1` with no Calibre login. Other processes on
-the same PC can reach it. The manager proxies the Content Server interface and
+Managed Calibre binds to `127.0.0.1` and requires a login that is regenerated on
+every start: a read-only account for the web interface and a read-write account for
+covers and local scripts. The manager proxies the Content Server interface and
 reader links through its own signed-in session, so they also work when accessed
 from another device. Do not expose the managed Calibre port directly to the LAN
 or internet. Personal Server Manager does not synchronize reading progress,

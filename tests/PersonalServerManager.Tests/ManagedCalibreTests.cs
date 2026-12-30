@@ -67,6 +67,16 @@ public sealed class ManagedCalibreTests : IDisposable
         Assert.Equal("psm-writer", writer.Username);
         Assert.NotEqual(writer.Password, server.GetWriterConnection(second, 0)!.Password);
         Assert.Null(server.GetWriterConnection(first, 1));
+        var writerFile = Path.Combine(firstConfiguration, "writer.json");
+        using (var handoff = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(writerFile)))
+        {
+            var root = handoff.RootElement;
+            Assert.False(HasExited(root.GetProperty("processId").GetInt32()));
+            Assert.Equal(writer.LibraryUrl, root.GetProperty("url").GetString() + "#" +
+                root.GetProperty("libraries").GetProperty(first.RootPath).GetString());
+            Assert.Equal(writer.Username, root.GetProperty("username").GetString());
+            Assert.Equal(writer.Password, root.GetProperty("password").GetString());
+        }
         Assert.True(Directory.Exists(firstConfiguration));
         Assert.True(Directory.Exists(secondConfiguration));
         Assert.Equal(first.ManagedPort, server.GetStatus(first.Id).Url!.Port);
@@ -87,6 +97,8 @@ public sealed class ManagedCalibreTests : IDisposable
         Assert.Null(server.GetStatus(first.Id).Url);
         Assert.Null(server.GetWriterConnection(first, 0));
         Assert.Null(server.GetReaderAuthorization(first));
+        Assert.False(File.Exists(writerFile));
+        Assert.True(File.Exists(Path.Combine(secondConfiguration, "writer.json")));
         Assert.NotNull(server.GetStatus(second.Id).Url);
         await server.StartServerAsync(first.Id);
         Assert.Equal(firstConfiguration, starts[2].Environment["CALIBRE_CONFIG_DIRECTORY"]);

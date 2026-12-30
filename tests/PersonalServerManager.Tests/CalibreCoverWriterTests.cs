@@ -85,6 +85,19 @@ public sealed class CalibreCoverWriterTests : IDisposable
     }
 
     [Fact]
+    public async Task RejectsDirectWriteWhileCalibreIsRunning()
+    {
+        var instance = await FixtureAsync("book");
+        Directory.CreateDirectory(Path.Combine(_root, "book"));
+        foreach (var tool in new[] { "calibredb.exe", "calibre-debug.exe" })
+            await File.WriteAllTextAsync(Path.Combine(_root, tool), "fixture");
+        var writer = new CalibreCoverWriter(findProcesses: name => name == "calibre-server" ? [Process.GetCurrentProcess()] : []);
+        var running = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            writer.ApplyAsync(instance with { CalibreInstallationFolder = _root }, "1", Png, "image/png"));
+        Assert.Contains("Stop all Calibre", running.Message);
+    }
+
+    [Fact]
     public async Task UpdatesOnlySelectedTemporaryLibraryAndRejectsBadImages()
     {
         var installation = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Calibre2");
@@ -96,7 +109,8 @@ public sealed class CalibreCoverWriterTests : IDisposable
         await RunCalibreAsync(executable, "add", "--with-library", second, "--empty", "--title", "Second");
         var instance = new LocalLibraryInstance(Guid.NewGuid(), "local", first, LocalLibraryKind.Calibre,
             CalibreInstallationFolder: installation, AdditionalRootPaths: [second]);
-        var writer = new CalibreCoverWriter();
+        // Only temporary libraries are written, so calibre processes of the desktop do not matter.
+        var writer = new CalibreCoverWriter(findProcesses: _ => []);
         var firstBefore = await ReadCoverAsync(first);
         var secondBefore = await ReadCoverAsync(second);
 

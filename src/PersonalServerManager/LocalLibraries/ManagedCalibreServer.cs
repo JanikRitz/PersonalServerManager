@@ -160,8 +160,9 @@ public sealed class ManagedCalibreServer(string settingsPath, ILocalLibraryStore
             _message = "Starting Calibre...";
             _messages[library.Id] = _message;
             var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true };
-            var configuration = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settingsPath))!, "managed-calibre", library.Id.ToString());
+            var configuration = ConfigurationDirectory(library.Id);
             Directory.CreateDirectory(configuration);
+            File.Delete(WriterFile(library.Id));
             var readerPassword = NewPassword();
             var writerPassword = NewPassword();
             var userDatabase = Path.Combine(configuration, "server-users.sqlite");
@@ -182,6 +183,7 @@ public sealed class ManagedCalibreServer(string settingsPath, ILocalLibraryStore
             _running[library.Id] = new(process, url, roots, [], readerAuthorization, writerPassword);
             var ready = await WaitForLibrariesAsync(process, url, readerAuthorization, roots, token);
             token.ThrowIfCancellationRequested();
+            await WriteWriterFileAsync(library.Id, process.Id, url, writerPassword, ready, token);
             _running[library.Id] = new(process, url, roots, roots.Select(root => ready[root]).ToArray(), readerAuthorization, writerPassword);
             _messages[library.Id] = "Running";
             process = null;
@@ -272,6 +274,7 @@ public sealed class ManagedCalibreServer(string settingsPath, ILocalLibraryStore
                 if (IsAlive(running.Process)) throw new InvalidOperationException("Calibre is still running.");
                 _running.TryRemove(id, out _);
                 running.Process.Dispose();
+                DeleteWriterFile(id);
             }
             catch (Exception exception) when (IsExpected(exception) || exception is InvalidOperationException or OperationCanceledException)
             {
@@ -312,6 +315,30 @@ public sealed class ManagedCalibreServer(string settingsPath, ILocalLibraryStore
     }
 
     private static string NewPassword() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+
+    private string ConfigurationDirectory(Guid id) =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settingsPath))!, "managed-calibre", id.ToString());
+
+    private string WriterFile(Guid id) => Path.Combine(ConfigurationDirectory(id), "writer.json");
+
+    /// <summary>Lets local scripts write through this server; the format is documented in docs/calibre-hosting.md.</summary>
+    private async Task WriteWriterFileAsync(Guid id, int processId, Uri url, string password,
+        IReadOnlyDictionary<string, string> libraryIds, CancellationToken token)
+    {
+        var path = WriterFile(id);
+        await File.WriteAllTextAsync(path + ".tmp", JsonSerializer.Serialize(
+            new { processId, url = url.AbsoluteUri, username = WriterUser, password, libraries = libraryIds }, JsonOptions), token);
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
+
+    private void DeleteWriterFile(Guid id)
+    {
+        try { File.Delete(WriterFile(id)); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning("The Calibre writer file of {LibraryId} could not be deleted.", id);
+        }
+    }
 
     /// <summary>Recreates the server's user database with fresh per-start reader and writer accounts.</summary>
     private static async Task WriteUserDatabaseAsync(string path, string readerPassword, string writerPassword, CancellationToken token)
