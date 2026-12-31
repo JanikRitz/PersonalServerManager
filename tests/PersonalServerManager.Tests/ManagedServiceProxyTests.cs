@@ -18,6 +18,7 @@ using PersonalServerManager.LocalLibraries;
 using PersonalServerManager.Management;
 using PersonalServerManager.RandomPlot;
 using PersonalServerManager.Stash;
+using PersonalServerManager.Tools;
 using Xunit;
 
 namespace PersonalServerManager.Tests;
@@ -86,6 +87,12 @@ public sealed class ManagedServiceProxyTests
         var externalCws = cws with { Id = Guid.NewGuid(), IsManaged = false, InstallationFolder = null };
         await cwsStore.SaveAsync(cws);
         await cwsStore.SaveAsync(externalCws);
+        File.WriteAllText(Path.Combine(randomFolder.FullName, FastStashInstance.ExecutableName), "");
+        var fastStashStore = new JsonFastStashInstanceStore(Path.Combine(randomFolder.FullName, "faststash.json"));
+        var fastStash = new FastStashInstance(Guid.NewGuid(), "Captions", upstreamAddress, randomFolder.FullName, upstreamAddress.Port);
+        var externalFastStash = new FastStashInstance(Guid.NewGuid(), "External", upstreamAddress);
+        await fastStashStore.SaveAsync(fastStash);
+        await fastStashStore.SaveAsync(externalFastStash);
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -93,6 +100,7 @@ public sealed class ManagedServiceProxyTests
         builder.Services.AddSingleton<ILocalLibraryStore>(libraries);
         builder.Services.AddSingleton<IRandomPlotInstanceStore>(randomStore);
         builder.Services.AddSingleton<ICwsInstanceStore>(cwsStore);
+        builder.Services.AddSingleton<IFastStashInstanceStore>(fastStashStore);
         builder.Services.AddSingleton(serviceProvider => new ManagedCalibreServer(
             Path.Combine(Path.GetTempPath(), $"psm-calibre-{Guid.NewGuid():N}.json"), libraries,
             serviceProvider.GetRequiredService<ILogger<ManagedCalibreServer>>()));
@@ -209,6 +217,21 @@ public sealed class ManagedServiceProxyTests
         using var missingCwsResponse = await http.GetAsync($"/managed/cws/{Guid.NewGuid():D}/");
         Assert.Equal(HttpStatusCode.NotFound, missingCwsResponse.StatusCode);
 
+        var fastStashPath = $"/managed/faststash/{fastStash.Id:D}";
+        http.DefaultRequestHeaders.Remove("X-Fixture-Authorization");
+        using var unauthorizedFastStash = await http.GetAsync($"{fastStashPath}/caption-editor");
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorizedFastStash.StatusCode);
+        http.DefaultRequestHeaders.Add("X-Fixture-Authorization", "yes");
+        using var fastStashResponse = await http.GetAsync($"{fastStashPath}/caption-editor?id=1");
+        Assert.Equal(HttpStatusCode.OK, fastStashResponse.StatusCode);
+        var fastStashRequest = await fastStashResponse.Content.ReadFromJsonAsync<UpstreamRequest>();
+        Assert.Equal($"{fastStashPath}/caption-editor", fastStashRequest!.Path);
+        Assert.Equal("?id=1", fastStashRequest.Query);
+        Assert.Equal("public.example:8443", fastStashRequest.ForwardedHost);
+        Assert.DoesNotContain("PersonalServerManager.Auth", fastStashRequest.Cookie, StringComparison.OrdinalIgnoreCase);
+        using var externalFastStashResponse = await http.GetAsync($"/managed/faststash/{externalFastStash.Id:D}/");
+        Assert.Equal(HttpStatusCode.NotFound, externalFastStashResponse.StatusCode);
+
         var comicFolder = Directory.CreateTempSubdirectory("psm-comic-proxy-");
         try
         {
@@ -236,7 +259,7 @@ public sealed class ManagedServiceProxyTests
             Assert.Equal(HttpStatusCode.NotFound, externalComicResponse.StatusCode);
             using var missingComicResponse = await http.GetAsync($"/managed/comiccompanion/{Guid.NewGuid():D}/");
             Assert.Equal(HttpStatusCode.NotFound, missingComicResponse.StatusCode);
-            Assert.Equal(6, Volatile.Read(ref upstreamRequests));
+            Assert.Equal(7, Volatile.Read(ref upstreamRequests));
         }
         finally
         {

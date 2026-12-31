@@ -9,6 +9,7 @@ using PersonalServerManager.Hydrus;
 using PersonalServerManager.RandomPlot;
 using PersonalServerManager.Stash;
 using PersonalServerManager.SwarmUI;
+using PersonalServerManager.Tools;
 using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
 
@@ -24,7 +25,8 @@ public sealed class ManagedBackendService(
     Func<ProcessStartInfo, Process?>? launchProcess = null,
     IRandomPlotInstanceStore? randomPlotStore = null,
     string? randomPlotDataRoot = null,
-    ICwsInstanceStore? cwsStore = null) : BackgroundService
+    ICwsInstanceStore? cwsStore = null,
+    IFastStashInstanceStore? fastStashStore = null) : BackgroundService
 {
     private static readonly string SwarmUIExecutable = Path.Combine("src", "bin", "live_release", "SwarmUI.exe");
 
@@ -74,6 +76,15 @@ public sealed class ManagedBackendService(
             throw new InvalidDataException("Managed Creative Writing Snippets MCP URL must be a loopback HTTP URL.");
     }
 
+    public static void ValidateFastStashInstance(FastStashInstance instance)
+    {
+        if (!instance.IsManaged) return;
+        ValidateFolder(instance.InstallationFolder!, FastStashInstance.ExecutableName);
+        ValidatePort(instance.Port);
+        if (instance.BaseUrl != new Uri($"http://127.0.0.1:{instance.Port}/"))
+            throw new InvalidDataException("Managed FastStash URL must match http://127.0.0.1:{port}/.");
+    }
+
     public static string UpdateStashConfigPort(string yaml, int port)
     {
         ValidatePort(port);
@@ -118,6 +129,9 @@ public sealed class ManagedBackendService(
     public Task UpdateInstanceAsync(CwsInstance instance, CancellationToken cancellationToken = default) =>
         UpdateInstanceLockedAsync(instance.Id, "CreativeWriting", () => (cwsStore ?? throw new InvalidDataException("The selected backend instance no longer exists.")).UpdateAsync(instance, cancellationToken), cancellationToken);
 
+    public Task UpdateInstanceAsync(FastStashInstance instance, CancellationToken cancellationToken = default) =>
+        UpdateInstanceLockedAsync(instance.Id, "FastStash", () => (fastStashStore ?? throw new InvalidDataException("The selected backend instance no longer exists.")).UpdateAsync(instance, cancellationToken), cancellationToken);
+
     private async Task UpdateInstanceLockedAsync(Guid instanceId, string backend, Func<Task> update, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken);
@@ -154,12 +168,15 @@ public sealed class ManagedBackendService(
                 .FirstOrDefault(item => item.Id == instanceId);
             var cws = cwsStore is null ? null
                 : (await cwsStore.GetAllAsync(cancellationToken)).FirstOrDefault(item => item.Id == instanceId);
-            if ((stash is null ? 0 : 1) + (hydrus is null ? 0 : 1) + (swarm is null ? 0 : 1) + (randomPlot is null ? 0 : 1) + (cws is null ? 0 : 1) > 1)
+            var otherFound = stash is not null || hydrus is not null || swarm is not null || randomPlot is not null || cws is not null;
+            var fastStash = (await GetFastStashInstancesAsync(otherFound, cancellationToken)).FirstOrDefault(item => item.Id == instanceId);
+            if ((stash is null ? 0 : 1) + (hydrus is null ? 0 : 1) + (swarm is null ? 0 : 1) + (randomPlot is null ? 0 : 1) + (cws is null ? 0 : 1) + (fastStash is null ? 0 : 1) > 1)
                 throw new InvalidDataException("The instance ID is shared by two backends.");
             string folder;
             string executable;
             Uri endpoint;
             IEnumerable<string> arguments = [];
+            StashInstance? linkedStash = null;
             if (stash is not null && stash.IsManaged)
             {
                 ValidateStashInstance(stash);
@@ -198,6 +215,17 @@ public sealed class ManagedBackendService(
                 executable = Path.Combine(folder, CwsInstance.ExecutableName);
                 endpoint = cws.WebUiUrl;
             }
+            else if (fastStash is not null && fastStash.IsManaged)
+            {
+                ValidateFastStashInstance(fastStash);
+                folder = Path.GetFullPath(fastStash.InstallationFolder!);
+                executable = Path.Combine(folder, FastStashInstance.ExecutableName);
+                endpoint = fastStash.BaseUrl;
+                arguments = ["--urls", $"http://127.0.0.1:{fastStash.Port}"];
+                if (fastStash.StashInstanceId is { } stashId)
+                    linkedStash = (await stashStore.GetAllAsync(cancellationToken)).FirstOrDefault(item => item.Id == stashId)
+                        ?? throw new InvalidDataException("The linked Stash instance no longer exists. Edit FastStash and choose another one.");
+            }
             else
             {
                 throw new InvalidDataException("No managed backend exists for this instance.");
@@ -217,6 +245,16 @@ public sealed class ManagedBackendService(
             }
             if (cws is not null)
                 startInfo.Environment["PSM_PATH_BASE"] = cws.PathBase;
+            if (fastStash is not null)
+            {
+                startInfo.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
+                startInfo.Environment["PSM_PATH_BASE"] = fastStash.PathBase;
+                if (linkedStash is not null)
+                {
+                    startInfo.Environment["PSM_STASH_URL"] = linkedStash.WebUiUrl.AbsoluteUri;
+                    startInfo.Environment["PSM_STASH_BROWSER_URL"] = linkedStash.BrowserUrl(linkedStash.WebUiUrl).ToString();
+                }
+            }
             if (randomPlot is not null)
             {
                 if (randomPlot.DataFilePath is not null)
@@ -311,9 +349,10 @@ public sealed class ManagedBackendService(
             var randomPlot = (await GetRandomPlotInstancesAsync(backend != "RandomPlotGenerator" && (stash || hydrus || swarm), cancellationToken))
                 .Any(item => item.Id == instanceId);
             var cws = cwsStore is not null && (await cwsStore.GetAllAsync(cancellationToken)).Any(item => item.Id == instanceId);
-            if ((stash ? 1 : 0) + (hydrus ? 1 : 0) + (swarm ? 1 : 0) + (randomPlot ? 1 : 0) + (cws ? 1 : 0) > 1)
+            var fastStash = (await GetFastStashInstancesAsync(backend != "FastStash", cancellationToken)).Any(item => item.Id == instanceId);
+            if ((stash ? 1 : 0) + (hydrus ? 1 : 0) + (swarm ? 1 : 0) + (randomPlot ? 1 : 0) + (cws ? 1 : 0) + (fastStash ? 1 : 0) > 1)
                 throw new InvalidDataException("The instance ID is shared by two backends.");
-            if (!(backend switch { "Stash" => stash, "Hydrus" => hydrus, "SwarmUI" => swarm, "RandomPlotGenerator" => randomPlot, "CreativeWriting" => cws, _ => false }))
+            if (!(backend switch { "Stash" => stash, "Hydrus" => hydrus, "SwarmUI" => swarm, "RandomPlotGenerator" => randomPlot, "CreativeWriting" => cws, "FastStash" => fastStash, _ => false }))
                 throw new InvalidDataException("The selected backend instance no longer exists.");
             await StopOwnedAsync(instanceId);
             if (_owned.ContainsKey(instanceId))
@@ -325,6 +364,7 @@ public sealed class ManagedBackendService(
                 case "SwarmUI": await swarmStore!.RemoveAsync(instanceId, cancellationToken); break;
                 case "RandomPlotGenerator": await randomPlotStore!.RemoveAsync(instanceId, cancellationToken); break;
                 case "CreativeWriting": await cwsStore!.RemoveAsync(instanceId, cancellationToken); break;
+                case "FastStash": await fastStashStore!.RemoveAsync(instanceId, cancellationToken); break;
             }
         }
         finally { _gate.Release(); }
@@ -339,11 +379,13 @@ public sealed class ManagedBackendService(
             var swarm = await GetSwarmUIInstancesForAutostartAsync(stoppingToken);
             var randomPlot = await GetRandomPlotInstancesForAutostartAsync(stoppingToken);
             var cws = await GetCwsInstancesForAutostartAsync(stoppingToken);
+            var fastStash = await GetFastStashInstancesAsync(true, stoppingToken);
             foreach (var id in stash.Where(item => item.IsManaged && item.StartWithApp).Select(item => item.Id)
                 .Concat(hydrus.Where(item => item.IsManaged && item.StartWithApp).Select(item => item.Id))
                 .Concat(swarm.Where(item => item.IsManaged && item.StartWithApp).Select(item => item.Id))
                 .Concat(randomPlot.Where(item => item.IsManaged && item.StartWithApp).Select(item => item.Id))
-                .Concat(cws.Where(item => item.IsManaged && item.StartWithApp).Select(item => item.Id)).Distinct())
+                .Concat(cws.Where(item => item.IsManaged && item.StartWithApp).Select(item => item.Id))
+                .Concat(fastStash.Where(item => item.IsManaged && item.StartWithApp).Select(item => item.Id)).Distinct())
                 await StartInstanceAsync(id, stoppingToken);
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
             while (await timer.WaitForNextTickAsync(stoppingToken))
@@ -487,6 +529,17 @@ public sealed class ManagedBackendService(
         }
     }
 
+    private async Task<IReadOnlyList<FastStashInstance>> GetFastStashInstancesAsync(bool allowUnavailable, CancellationToken cancellationToken)
+    {
+        if (fastStashStore is null) return [];
+        try { return await fastStashStore.GetAllAsync(cancellationToken); }
+        catch (Exception exception) when (allowUnavailable && exception is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning("FastStash configuration unavailable ({ErrorType}).", exception.GetType().Name);
+            return [];
+        }
+    }
+
     private static void ValidatePort(int port)
     {
         if (port is < 1 or > 65535) throw new InvalidDataException("Port must be between 1 and 65535.");
@@ -548,6 +601,8 @@ public sealed class ManagedBackendService(
             if (cws is { IsManaged: true })
                 return Path.Combine(Path.GetFullPath(cws.InstallationFolder!), CwsInstance.ExecutableName);
         }
+        if ((await GetFastStashInstancesAsync(true, cancellationToken)).FirstOrDefault(item => item.Id == instanceId) is { IsManaged: true } fastStash)
+            return Path.Combine(Path.GetFullPath(fastStash.InstallationFolder!), FastStashInstance.ExecutableName);
         // RandomPlotGenerator instances may share one published folder, so a process
         // match by executable path cannot identify a single instance to reclaim.
         return null;

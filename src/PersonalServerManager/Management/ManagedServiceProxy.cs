@@ -3,6 +3,7 @@ using PersonalServerManager.CreativeWriting;
 using PersonalServerManager.LocalLibraries;
 using PersonalServerManager.RandomPlot;
 using PersonalServerManager.Stash;
+using PersonalServerManager.Tools;
 using Yarp.ReverseProxy.Forwarder;
 
 namespace PersonalServerManager.Management;
@@ -66,6 +67,14 @@ public static class ManagedServiceProxy
                 if (instance is not null)
                     upstream = new Uri($"http://127.0.0.1:{instance.WebUiUrl.Port}/");
             }
+            else if (provider == "faststash")
+            {
+                var store = services.GetService<IFastStashInstanceStore>();
+                var instance = store is null ? null : (await store.GetAllAsync(context.RequestAborted))
+                    .FirstOrDefault(item => item.Id == instanceId && item.IsManaged);
+                if (instance is not null && instance.Port is >= 1 and <= 65535)
+                    upstream = new Uri($"http://127.0.0.1:{instance.Port}/");
+            }
 
             if (upstream is null)
             {
@@ -75,7 +84,7 @@ public static class ManagedServiceProxy
 
             await forwarder.SendAsync(context, upstream.GetLeftPart(UriPartial.Authority), Client,
                 new ForwarderRequestConfig { ActivityTimeout = TimeSpan.FromMinutes(10) },
-                new ManagedTransformer(prefix, provider == "stash", provider is "randomplot" or "cws", authorization));
+                new ManagedTransformer(prefix, provider == "stash", provider is "randomplot" or "cws" or "faststash", authorization));
         }).RequireAuthorization();
     }
 

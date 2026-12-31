@@ -7,6 +7,7 @@
 @using PersonalServerManager.RandomPlot
 @using PersonalServerManager.SwarmUI
 @using PersonalServerManager.CreativeWriting
+@using PersonalServerManager.Tools
 @implements IDisposable
 @inject IStashInstanceStore InstanceStore
 @inject IStashGraphQlClient StashClient
@@ -15,6 +16,7 @@
 @inject ISwarmUIInstanceStore SwarmStore
 @inject IRandomPlotInstanceStore RandomPlotStore
 @inject ICwsInstanceStore CwsStore
+@inject IFastStashInstanceStore FastStashStore
 @inject ComicCompanionService ComicCompanion
 @inject ManagedBackendService ManagedBackends
 @inject IJSRuntime JavaScript
@@ -38,7 +40,7 @@
         <div class="page-heading">
             <h1>Server Management</h1>
             <div class="heading-meta">
-                <span class="instance-count">@((_instances.Count + _hydrusInstances.Count + _localLibraries.Count + _swarmInstanceCount + _comicInstanceCount + _randomPlotInstanceCount + _cwsInstanceCount + _llmInstanceCount).ToString("00")) <span>INSTANCES</span></span>
+                <span class="instance-count">@((_instances.Count + _hydrusInstances.Count + _localLibraries.Count + _swarmInstanceCount + _comicInstanceCount + _randomPlotInstanceCount + _cwsInstanceCount + _llmInstanceCount + _fastStashInstances.Count).ToString("00")) <span>INSTANCES</span></span>
             </div>
         </div>
         @if (_pageError is not null)
@@ -124,6 +126,8 @@
             <RandomPlotInstances @ref="_randomPlotEditor" CountChanged="ReloadRandomPlotAsync" />
             <CwsInstances @ref="_cwsEditor" CountChanged="ReloadCwsAsync" />
             <LlmInstances CountChanged="count => _llmInstanceCount = count" />
+            <h2 class="tools-heading">Tools</h2>
+            <FastStashInstances @ref="_fastStashEditor" StashInstances="_instances" Changed="ReloadFastStashAsync" />
             @if (_selection.Type is null)
             {
                 <section class="backend-details empty-details" aria-label="Instance details"><p>Select an instance to view its details.</p></section>
@@ -237,6 +241,7 @@
     private IReadOnlyList<SwarmUIInstance> _swarmInstances = [];
     private IReadOnlyList<RandomPlotInstance> _randomPlotInstances = [];
     private IReadOnlyList<CwsInstance> _cwsInstances = [];
+    private IReadOnlyList<FastStashInstance> _fastStashInstances = [];
     private IReadOnlyList<ComicCompanionSettings> _comicCompanions = [];
     private readonly Dictionary<(string Type, Guid Id, int Folder), TileDraft> _tileDrafts = [];
     private readonly SemaphoreSlim _calibreIconGate = new(1, 1);
@@ -250,6 +255,7 @@
     private ComicCompanionControls? _comicEditor;
     private RandomPlotInstances? _randomPlotEditor;
     private CwsInstances? _cwsEditor;
+    private FastStashInstances? _fastStashEditor;
     private int _comicInstanceCount;
     private int _randomPlotInstanceCount;
     private int _cwsInstanceCount;
@@ -296,7 +302,8 @@
             .Concat(_comicCompanions.Where(item => item.EffectiveBrowserUrl is not null)
                 .Select(item => new LandingTile("Comic Companion", item.Id, item.Name, "/icons/comic.ico", item.Icon)))
             .Concat(_randomPlotInstances.Select(item => new LandingTile("Random Plot Generator", item.Id, item.Name, "/icons/randomplot.ico", item.Icon)))
-            .Concat(_cwsInstances.Select(item => new LandingTile("Creative Writing Snippets", item.Id, item.Name, "/icons/cws.ico", item.Icon)));
+            .Concat(_cwsInstances.Select(item => new LandingTile("Creative Writing Snippets", item.Id, item.Name, "/icons/cws.ico", item.Icon)))
+            .Concat(_fastStashInstances.Select(item => new LandingTile("FastStash", item.Id, item.Name, "/icons/faststash.ico", item.Icon)));
 
     private TileDraft GetTileDraft(LandingTile tile)
     {
@@ -402,6 +409,14 @@
                         _cwsInstances = _cwsInstances.Select(item => item.Id == tile.Id ? cws : item).ToArray();
                         _cwsEditor?.UpdateIcon(tile.Id, icon);
                         break;
+                    case "FastStash":
+                        var fastStash = (await FastStashStore.GetAllAsync(_token)).FirstOrDefault(item => item.Id == tile.Id)
+                            ?? throw new InvalidDataException("This instance no longer exists.");
+                        fastStash = fastStash with { Icon = icon };
+                        await FastStashStore.UpdateAsync(fastStash, _token);
+                        _fastStashInstances = _fastStashInstances.Select(item => item.Id == tile.Id ? fastStash : item).ToArray();
+                        _fastStashEditor?.UpdateIcon(tile.Id, icon);
+                        break;
                 }
                 draft.Saved = value;
                 if (draft.Value == input) draft.Value = value;
@@ -432,6 +447,7 @@
             await ReloadComicAsync(0);
             await ReloadRandomPlotAsync(0);
             await ReloadCwsAsync(0);
+            await ReloadFastStashAsync();
         }
         catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
     }
@@ -750,6 +766,20 @@
         catch (Exception exception) when (IsConfigurationFailure(exception))
         {
             _tileLoadErrors["Creative Writing Snippets"] = "Creative Writing Snippets shortcuts could not be loaded. Existing data was not changed.";
+        }
+    }
+
+    private async Task ReloadFastStashAsync()
+    {
+        try
+        {
+            _fastStashInstances = await FastStashStore.GetAllAsync(_token);
+            _tileLoadErrors.Remove("FastStash");
+        }
+        catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
+        catch (Exception exception) when (IsConfigurationFailure(exception))
+        {
+            _tileLoadErrors["FastStash"] = "FastStash shortcuts could not be loaded. Existing data was not changed.";
         }
     }
 

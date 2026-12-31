@@ -1,0 +1,234 @@
+@using PersonalServerManager.Management
+@using PersonalServerManager.Stash
+@using PersonalServerManager.Tools
+@implements IDisposable
+@inject IFastStashInstanceStore Store
+@inject ManagedBackendService ManagedBackends
+@inject IJSRuntime JavaScript
+
+<section class="backend-group faststash-instances" aria-labelledby="faststash-heading">
+    <div class="section-heading">
+        <h3 id="faststash-heading">FastStash</h3>
+        <button class="icon-action" type="button" title="Add FastStash instance" aria-label="Add FastStash instance" disabled="@_busy" @onclick="() => OpenEditor(null)"><MudIcon Icon="@Icons.Material.Filled.Add" /></button>
+    </div>
+    @if (_error is not null) { <p role="alert">@_error</p> }
+    @if (_loading) { <p class="empty-message" role="status">Loading FastStash instances...</p> }
+    else if (_instances.Count == 0 && _error is null) { <p class="empty-message">No FastStash instances configured.</p> }
+    <ul class="instance-list" aria-label="FastStash instances">
+        @foreach (var instance in _instances)
+        {
+            var running = instance.IsManaged && ManagedBackends.GetStatus(instance.Id).IsRunning;
+            <li @key="instance.Id">
+                <BackendInstanceRow Name="@instance.Name" Type="@(instance.IsManaged ? "Managed" : "External")" Status="@(instance.IsManaged ? (running ? "Running" : "Stopped") : "External")" StatusClass="@(instance.IsManaged ? (running ? "online" : "offline") : "unknown")"
+                    Selected="@Selection.IsSelected("FastStash", instance.Id)" OnSelect='() => Selection.Select("FastStash", instance.Id)'>
+                    <Actions>
+                        @if (instance.IsManaged) { <ManagedBackendControls InstanceId="@instance.Id" InstanceName="@instance.Name" Compact="true" Disabled="@(_busy || _editing)" /> }
+                    </Actions>
+                </BackendInstanceRow>
+            </li>
+        }
+    </ul>
+</section>
+
+@if (_instances.FirstOrDefault(instance => Selection.IsSelected("FastStash", instance.Id)) is { } selected)
+{
+    <section class="backend-details faststash-details" aria-label="@($"FastStash details for {selected.Name}")">
+        <h3>@selected.Name</h3>
+        <dl>
+            <dt>Mode</dt><dd>@(selected.IsManaged ? "Managed" : "External")</dd>
+            <dt>URL</dt><dd>@selected.BaseUrl.AbsoluteUri</dd>
+            @if (selected.IsManaged)
+            {
+                <dt>Installation</dt><dd>@selected.InstallationFolder</dd>
+                <dt>Stash</dt><dd>@StashName(selected.StashInstanceId)</dd>
+            }
+        </dl>
+        @if (selected.IsManaged)
+        {
+            <ManagedBackendControls @key="selected.Id" InstanceId="@selected.Id" SettingsOnly="true" Disabled="@(_busy || _editing)" StartWithApp="@selected.StartWithApp" StartWithAppChanged="enabled => SaveAutostartAsync(selected, enabled)" />
+        }
+        <div class="detail-actions">
+            <a href="@selected.BrowserUrl" target="_blank" rel="noopener noreferrer" aria-label="@($"Open FastStash {selected.Name}")"><MudIcon Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small" /> Open</a>
+            <button type="button" disabled="@_busy" @onclick="() => OpenEditor(selected)"><MudIcon Icon="@Icons.Material.Filled.Edit" Size="Size.Small" /> Edit</button>
+            <button type="button" disabled="@_busy" @onclick="() => RemoveAsync(selected)"><MudIcon Icon="@Icons.Material.Filled.DeleteOutline" Size="Size.Small" /> Remove</button>
+        </div>
+    </section>
+}
+
+@if (_editing)
+{
+    <div class="editor-backdrop" role="presentation" @onclick="CloseEditor" @onkeydown="HandleEditorKey">
+        <section class="editor-panel" role="dialog" aria-modal="true" aria-labelledby="faststash-editor-title" @onclick:stopPropagation="true">
+            <MudFocusTrap>
+                <div class="editor-heading"><h3 id="faststash-editor-title">@(_editingId is null ? "Add FastStash" : "Edit FastStash")</h3><button class="icon-action" type="button" title="Close editor" aria-label="Close FastStash editor" disabled="@_busy" @onclick="CloseEditor"><MudIcon Icon="@Icons.Material.Filled.Close" /></button></div>
+                @if (_editorError is not null) { <p role="alert">@_editorError</p> }
+                <form @onsubmit="SaveAsync" @onsubmit:preventDefault="true">
+                    <fieldset disabled="@_busy">
+                        <label>Instance name<input @bind="_name" maxlength="60" required autofocus /></label>
+                        <div class="mode-selector" role="radiogroup" aria-label="FastStash mode">
+                            <label><input type="radio" name="faststash-mode" checked="@(!_managed)" @onchange="() => _managed = false" /> External</label>
+                            <label><input type="radio" name="faststash-mode" checked="@_managed" @onchange="() => _managed = true" /> Managed</label>
+                        </div>
+                        @if (_managed)
+                        {
+                            <label>Installation folder<input @bind="_folder" required placeholder="M:\Tools\FastStash" aria-describedby="faststash-folder-help" /></label>
+                            <small id="faststash-folder-help">PSM runs @FastStashInstance.ExecutableName from this folder. Each managed instance needs its own folder.</small>
+                            <label>Port<input type="number" @bind="_port" min="1" max="65535" required /></label>
+                            <label>Stash instance
+                                <select @bind="_stashId" aria-describedby="faststash-stash-help">
+                                    <option value="">Use the URL saved in FastStash</option>
+                                    @foreach (var stash in StashInstances)
+                                    {
+                                        <option value="@stash.Id">@stash.Name</option>
+                                    }
+                                </select>
+                            </label>
+                            <small id="faststash-stash-help">Media and links from a managed Stash instance also open through this manager.</small>
+                            <label class="checkbox"><input type="checkbox" @bind="_autostart" /> Start with Personal Server Manager</label>
+                        }
+                        else
+                        {
+                            <label>URL<input type="url" @bind="_url" required spellcheck="false" placeholder="http://localhost:5765/" aria-describedby="faststash-url-help" /></label>
+                            <small id="faststash-url-help">Use HTTP or HTTPS without credentials, a query, or a fragment.</small>
+                        }
+                        <div class="editor-actions"><button class="cancel-button" type="button" @onclick="CloseEditor">Cancel</button><button class="save-button" type="submit">@(_busy ? "Saving..." : "Save instance")</button></div>
+                    </fieldset>
+                </form>
+            </MudFocusTrap>
+        </section>
+    </div>
+}
+
+@code {
+    [CascadingParameter] public BackendSelection Selection { get; set; } = null!;
+    [Parameter] public IReadOnlyList<StashInstance> StashInstances { get; set; } = [];
+    [Parameter] public EventCallback Changed { get; set; }
+
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<FastStashInstance> _instances = [];
+    private bool _loading = true, _busy, _editing, _managed, _autostart, _disposed;
+    private Guid? _editingId;
+    private string _name = string.Empty, _folder = string.Empty, _url = string.Empty, _stashId = string.Empty;
+    private int _port;
+    private string? _error, _editorError;
+
+    public void UpdateIcon(Guid id, string? icon)
+    {
+        _instances = _instances.Select(instance => instance.Id == id ? instance with { Icon = icon } : instance).ToArray();
+        StateHasChanged();
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Selection.Changed += SelectionChanged;
+        await ReloadAsync();
+    }
+
+    private void SelectionChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private string StashName(Guid? id) => id is null
+        ? "URL saved in FastStash"
+        : StashInstances.FirstOrDefault(item => item.Id == id)?.Name ?? "Linked instance no longer exists";
+
+    private async Task ReloadAsync()
+    {
+        try
+        {
+            var instances = await Store.GetAllAsync(_lifetime.Token);
+            if (_disposed) return;
+            _instances = instances;
+            _error = null;
+            await Changed.InvokeAsync();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            if (!_disposed) _error = "Could not load FastStash instances.";
+        }
+        finally { _loading = false; }
+    }
+
+    private void OpenEditor(FastStashInstance? instance)
+    {
+        if (instance is not null && ManagedBackends.GetStatus(instance.Id).IsRunning)
+        { _error = "Stop FastStash before editing its configuration."; return; }
+        _editingId = instance?.Id;
+        _name = instance?.Name ?? string.Empty;
+        _managed = instance?.IsManaged ?? false;
+        _folder = instance?.InstallationFolder ?? string.Empty;
+        _port = instance?.Port ?? FastStashInstance.DefaultPort;
+        _stashId = StashInstances.FirstOrDefault(item => item.Id == instance?.StashInstanceId)?.Id.ToString() ?? string.Empty;
+        _url = instance is { IsManaged: false } ? instance.BaseUrl.AbsoluteUri : $"http://localhost:{FastStashInstance.DefaultPort}/";
+        _autostart = instance?.StartWithApp ?? false;
+        _editorError = null;
+        _editing = true;
+    }
+
+    private void CloseEditor() { if (!_busy) _editing = false; }
+    private void HandleEditorKey(KeyboardEventArgs args) { if (args.Key == "Escape") CloseEditor(); }
+
+    private async Task SaveAsync()
+    {
+        if (_busy) return;
+        if (_managed && string.IsNullOrWhiteSpace(_folder))
+        { _editorError = "Enter an installation folder."; return; }
+        if (!Uri.TryCreate(_managed ? $"http://127.0.0.1:{_port}/" : _url.Trim(), UriKind.Absolute, out var url))
+        { _editorError = _managed ? "Port must be between 1 and 65535." : "Enter a valid HTTP or HTTPS URL without credentials, a query, or a fragment."; return; }
+        _busy = true;
+        try
+        {
+            var instance = new FastStashInstance(_editingId ?? Guid.NewGuid(), _name, url, _managed ? _folder : null, _port,
+                _managed && _autostart, Guid.TryParse(_stashId, out var stashId) ? stashId : null)
+            { Icon = _instances.FirstOrDefault(item => item.Id == _editingId)?.Icon };
+            if (_editingId is null) await Store.SaveAsync(instance, _lifetime.Token);
+            else await ManagedBackends.UpdateInstanceAsync(instance, _lifetime.Token);
+            _editing = false;
+            await ReloadAsync();
+        }
+        catch (InvalidDataException exception) { _editorError = exception.Message; }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        { _editorError = "Could not save this instance. Check configuration file access."; }
+        finally { _busy = false; }
+    }
+
+    private async Task SaveAutostartAsync(FastStashInstance instance, bool enabled)
+    {
+        try
+        {
+            await Store.UpdateAsync(instance with { StartWithApp = enabled }, _lifetime.Token);
+            if (!_disposed) await ReloadAsync();
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            if (!_disposed) _error = "Could not save the autostart setting.";
+        }
+    }
+
+    private async Task RemoveAsync(FastStashInstance instance)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            var confirmation = instance.IsManaged
+                ? $"Remove {instance.Name}? Its PSM-managed process will be stopped. Local files and settings will be kept."
+                : $"Remove {instance.Name}? The external FastStash app will keep running.";
+            if (!await JavaScript.InvokeAsync<bool>("confirm", _lifetime.Token, confirmation)) return;
+            await ManagedBackends.RemoveInstanceAsync("FastStash", instance.Id, _lifetime.Token);
+            Selection.Clear("FastStash", instance.Id);
+            await ReloadAsync();
+        }
+        catch (InvalidDataException exception) { _error = exception.Message; }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JSException)
+        { _error = "Could not remove this instance."; }
+        finally { _busy = false; }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Selection.Changed -= SelectionChanged;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

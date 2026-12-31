@@ -247,6 +247,26 @@ is future work. The landing page links each instance's web UI. Like the other
 direct backend endpoints, the app and its MCP endpoint have no built-in
 authentication; keep the ports on a trusted network.
 
+## Tools
+
+Tools are helper apps that work on a backend's content rather than being a library
+themselves. They have their own area below the backends on the landing page and in
+**Server Management**, and are not searched.
+
+### FastStash
+
+FastStash captions and tags Stash media with OCR. For **Managed**, select a published
+folder containing `FastStash_MudBlazor.exe` from a FastStash_Sharp build that supports
+`PSM_PATH_BASE`, and choose a port (`5765` by default). PSM starts it on loopback and
+serves it through its signed-in proxy. Its settings stay in the installation folder,
+so each managed instance needs its own folder.
+
+Optionally link a configured Stash instance. FastStash then uses that instance instead
+of its saved Stash URL, and media and links from a managed Stash also go through the
+proxy. FastStash does not send a Stash API key. Without a link, the browser loads media
+directly from the saved Stash URL. The **Open OCR Editor** link always opens the URL
+configured in FastStash directly. For **External**, enter the running app's URL.
+
 ## Comic Companion
 
 Use a HydrusComicCompanion build that supports `PSM_COMIC_PATH_BASE`, then open

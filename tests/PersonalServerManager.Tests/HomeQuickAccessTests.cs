@@ -14,6 +14,7 @@ using PersonalServerManager.RandomPlot;
 using PersonalServerManager.Search;
 using PersonalServerManager.Stash;
 using PersonalServerManager.SwarmUI;
+using PersonalServerManager.Tools;
 using Xunit;
 
 namespace PersonalServerManager.Tests;
@@ -224,6 +225,33 @@ public sealed class HomeQuickAccessTests
         Assert.DoesNotContain($"Open Stash: Searchable Stash", html);
     }
 
+    [Fact]
+    public async Task ToolsRenderInTheirOwnAreaBelowBackends()
+    {
+        var toolId = Guid.NewGuid();
+        var html = await RenderHomeAsync(
+            new FixtureStashStore(
+            [
+                new StashInstance(Guid.NewGuid(), "Main Stash", new Uri("https://stash.example/graphql"),
+                    new Uri("https://stash.example/"), null)
+            ]),
+            new FixtureHydrusStore([]),
+            new FixtureHydrusClient(),
+            new FixtureLocalLibraryStore([]),
+            new FixtureSwarmStore([]),
+            new FixtureRandomPlotStore([]),
+            new FixtureCwsStore([]),
+            comicCompanion: null,
+            fastStashInstances: [new FastStashInstance(toolId, "Captions", new Uri("http://127.0.0.1:5765/"), "C:\\FastStash")]);
+
+        var backends = html.IndexOf("aria-label=\"Open backends\"", StringComparison.Ordinal);
+        var tools = html.IndexOf("aria-label=\"Open tools\"", StringComparison.Ordinal);
+        var tile = html.IndexOf("aria-label=\"Open FastStash: Captions\"", StringComparison.Ordinal);
+        Assert.True(backends >= 0 && backends < tools && tools < tile);
+        Assert.Contains($"href=\"/managed/faststash/{toolId:D}/\"", html);
+        Assert.Contains("src=\"/icons/faststash.ico\"", html);
+    }
+
     private static async Task<string> RenderHomeAsync(
         IStashInstanceStore stashStore,
         IHydrusInstanceStore hydrusStore,
@@ -233,7 +261,8 @@ public sealed class HomeQuickAccessTests
         IRandomPlotInstanceStore randomPlotStore,
         ICwsInstanceStore cwsStore,
         ComicCompanionService? comicCompanion,
-        string? query = null)
+        string? query = null,
+        IReadOnlyList<FastStashInstance>? fastStashInstances = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -247,6 +276,7 @@ public sealed class HomeQuickAccessTests
         services.AddSingleton(swarmStore);
         services.AddSingleton(randomPlotStore);
         services.AddSingleton(cwsStore);
+        services.AddSingleton<IFastStashInstanceStore>(new FixtureFastStashStore(fastStashInstances ?? []));
         services.AddSingleton(new LibrarySearchService(new FixtureStashClient(), hydrusClient));
         services.AddSingleton(comicCompanion ?? new ComicCompanionService(
             Path.Combine(Path.GetTempPath(), $"psm-empty-comic-{Guid.NewGuid():N}.json"),
@@ -341,6 +371,14 @@ public sealed class HomeQuickAccessTests
         public Task<IReadOnlyList<CwsInstance>> GetAllAsync(CancellationToken cancellationToken = default) => Task.FromResult(instances);
         public Task SaveAsync(CwsInstance instance, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task UpdateAsync(CwsInstance instance, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task RemoveAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+    }
+
+    private sealed class FixtureFastStashStore(IReadOnlyList<FastStashInstance> instances) : IFastStashInstanceStore
+    {
+        public Task<IReadOnlyList<FastStashInstance>> GetAllAsync(CancellationToken cancellationToken = default) => Task.FromResult(instances);
+        public Task SaveAsync(FastStashInstance instance, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task UpdateAsync(FastStashInstance instance, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task RemoveAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 

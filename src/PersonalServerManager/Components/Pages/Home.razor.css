@@ -37,6 +37,9 @@ h1:focus { outline: none; }
 .search-button:hover:not(:disabled) { background: #11564d; }
 .search-button:disabled { opacity: .45; cursor: default; }
 .source-shortcuts { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; max-width: 1016px; margin: 22px auto 0; }
+.tool-shortcuts { max-width: 1016px; margin: 36px auto 0; padding-top: 22px; border-top: 1px solid var(--line); }
+.tool-shortcuts h2 { margin: 0; color: var(--muted); font: 600 13px "Segoe UI", sans-serif; text-align: center; }
+.tool-shortcuts .source-shortcuts { margin-top: 16px; }
 .source-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; width: 190px; flex: 0 0 190px; min-width: 0; min-height: 176px; padding: 22px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; color: var(--muted); text-decoration: none; }
 .source-tile:hover { border-color: var(--teal); color: var(--teal); }
 .source-tile ::deep .source-tile-icon { width: 96px; height: 96px; font-size: 96px; line-height: 96px; text-align: center; }
