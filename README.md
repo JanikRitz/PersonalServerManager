@@ -496,6 +496,9 @@ verifies the copy, and restarts it with `M:\Tools\Start_PSM.bat`. Persistent
 data in `%LOCALAPPDATA%\PersonalServerManager` is not replaced. Pass
 `-SkipTests` to deploy without re-running tests.
 
+The restarted application has no visible window. Run `.\Stop.ps1` to shut it
+down together with the servers it manages.
+
 ## Development
 
 ```powershell
