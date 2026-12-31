@@ -9,7 +9,7 @@ namespace PersonalServerManager.Security;
 
 public sealed class LlmApiKeyAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder,
-    ILlmConfigurationStore store) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    ILlmConfigurationStore store, ToolLlmAccess tools) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "LlmApiKey";
 
@@ -23,7 +23,7 @@ public sealed class LlmApiKeyAuthenticationHandler(
         try
         {
             var config = await store.GetAsync(Context.RequestAborted);
-            if (!LlmApiKeyService.Verify(header[7..], config.ApiKeyHash))
+            if (!LlmApiKeyService.Verify(header[7..], config.ApiKeyHash) && !tools.Verify(header[7..]))
                 return AuthenticateResult.Fail("Invalid inference key.");
             var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "llm-api")], SchemeName);
             return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));

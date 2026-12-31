@@ -87,12 +87,12 @@ public sealed class ManagedServiceProxyTests
         var externalCws = cws with { Id = Guid.NewGuid(), IsManaged = false, InstallationFolder = null };
         await cwsStore.SaveAsync(cws);
         await cwsStore.SaveAsync(externalCws);
-        File.WriteAllText(Path.Combine(randomFolder.FullName, FastStashInstance.ExecutableName), "");
-        var fastStashStore = new JsonFastStashInstanceStore(Path.Combine(randomFolder.FullName, "faststash.json"));
-        var fastStash = new FastStashInstance(Guid.NewGuid(), "Captions", upstreamAddress, randomFolder.FullName, upstreamAddress.Port);
-        var externalFastStash = new FastStashInstance(Guid.NewGuid(), "External", upstreamAddress);
-        await fastStashStore.SaveAsync(fastStash);
-        await fastStashStore.SaveAsync(externalFastStash);
+        File.WriteAllText(Path.Combine(randomFolder.FullName, ToolDefinition.For(ToolKind.FastStash).ExecutableName), "");
+        var toolStore = new JsonToolInstanceStore(Path.Combine(randomFolder.FullName, "tools.json"));
+        var fastStash = new ToolInstance(Guid.NewGuid(), ToolKind.FastStash, "Captions", upstreamAddress, randomFolder.FullName, upstreamAddress.Port);
+        var externalFastStash = new ToolInstance(Guid.NewGuid(), ToolKind.FastStash, "External", upstreamAddress);
+        await toolStore.SaveAsync(fastStash);
+        await toolStore.SaveAsync(externalFastStash);
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -100,7 +100,7 @@ public sealed class ManagedServiceProxyTests
         builder.Services.AddSingleton<ILocalLibraryStore>(libraries);
         builder.Services.AddSingleton<IRandomPlotInstanceStore>(randomStore);
         builder.Services.AddSingleton<ICwsInstanceStore>(cwsStore);
-        builder.Services.AddSingleton<IFastStashInstanceStore>(fastStashStore);
+        builder.Services.AddSingleton<IToolInstanceStore>(toolStore);
         builder.Services.AddSingleton(serviceProvider => new ManagedCalibreServer(
             Path.Combine(Path.GetTempPath(), $"psm-calibre-{Guid.NewGuid():N}.json"), libraries,
             serviceProvider.GetRequiredService<ILogger<ManagedCalibreServer>>()));
@@ -231,6 +231,8 @@ public sealed class ManagedServiceProxyTests
         Assert.DoesNotContain("PersonalServerManager.Auth", fastStashRequest.Cookie, StringComparison.OrdinalIgnoreCase);
         using var externalFastStashResponse = await http.GetAsync($"/managed/faststash/{externalFastStash.Id:D}/");
         Assert.Equal(HttpStatusCode.NotFound, externalFastStashResponse.StatusCode);
+        using var wrongToolResponse = await http.GetAsync($"/managed/ocreditor/{fastStash.Id:D}/");
+        Assert.Equal(HttpStatusCode.NotFound, wrongToolResponse.StatusCode);
 
         var comicFolder = Directory.CreateTempSubdirectory("psm-comic-proxy-");
         try

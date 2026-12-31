@@ -242,7 +242,11 @@ public sealed class HomeQuickAccessTests
             new FixtureRandomPlotStore([]),
             new FixtureCwsStore([]),
             comicCompanion: null,
-            fastStashInstances: [new FastStashInstance(toolId, "Captions", new Uri("http://127.0.0.1:5765/"), "C:\\FastStash")]);
+            tools:
+            [
+                new ToolInstance(toolId, ToolKind.FastStash, "Captions", new Uri("http://127.0.0.1:5765/"), "C:\\FastStash"),
+                new ToolInstance(Guid.NewGuid(), ToolKind.OcrEditor, "Boxes", new Uri("http://ocr.example:5045/"))
+            ]);
 
         var backends = html.IndexOf("aria-label=\"Open backends\"", StringComparison.Ordinal);
         var tools = html.IndexOf("aria-label=\"Open tools\"", StringComparison.Ordinal);
@@ -250,6 +254,8 @@ public sealed class HomeQuickAccessTests
         Assert.True(backends >= 0 && backends < tools && tools < tile);
         Assert.Contains($"href=\"/managed/faststash/{toolId:D}/\"", html);
         Assert.Contains("src=\"/icons/faststash.ico\"", html);
+        Assert.Contains("href=\"http://ocr.example:5045/\"", html);
+        Assert.Contains("aria-label=\"Open OCR Editor: Boxes\"", html);
     }
 
     private static async Task<string> RenderHomeAsync(
@@ -262,7 +268,7 @@ public sealed class HomeQuickAccessTests
         ICwsInstanceStore cwsStore,
         ComicCompanionService? comicCompanion,
         string? query = null,
-        IReadOnlyList<FastStashInstance>? fastStashInstances = null)
+        IReadOnlyList<ToolInstance>? tools = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -276,7 +282,7 @@ public sealed class HomeQuickAccessTests
         services.AddSingleton(swarmStore);
         services.AddSingleton(randomPlotStore);
         services.AddSingleton(cwsStore);
-        services.AddSingleton<IFastStashInstanceStore>(new FixtureFastStashStore(fastStashInstances ?? []));
+        services.AddSingleton<IToolInstanceStore>(new FixtureToolStore(tools ?? []));
         services.AddSingleton(new LibrarySearchService(new FixtureStashClient(), hydrusClient));
         services.AddSingleton(comicCompanion ?? new ComicCompanionService(
             Path.Combine(Path.GetTempPath(), $"psm-empty-comic-{Guid.NewGuid():N}.json"),
@@ -374,11 +380,11 @@ public sealed class HomeQuickAccessTests
         public Task RemoveAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
-    private sealed class FixtureFastStashStore(IReadOnlyList<FastStashInstance> instances) : IFastStashInstanceStore
+    private sealed class FixtureToolStore(IReadOnlyList<ToolInstance> instances) : IToolInstanceStore
     {
-        public Task<IReadOnlyList<FastStashInstance>> GetAllAsync(CancellationToken cancellationToken = default) => Task.FromResult(instances);
-        public Task SaveAsync(FastStashInstance instance, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task UpdateAsync(FastStashInstance instance, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IReadOnlyList<ToolInstance>> GetAllAsync(CancellationToken cancellationToken = default) => Task.FromResult(instances);
+        public Task SaveAsync(ToolInstance instance, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task UpdateAsync(ToolInstance instance, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task RemoveAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 

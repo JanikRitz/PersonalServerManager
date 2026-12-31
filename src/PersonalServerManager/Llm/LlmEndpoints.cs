@@ -13,6 +13,7 @@ public static class LlmEndpoints
     {
         services.AddSingleton<LlmGateway>();
         services.AddSingleton<LlmApiKeyService>();
+        services.AddSingleton<ToolLlmAccess>();
         services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, LlmApiKeyAuthenticationHandler>(
             LlmApiKeyAuthenticationHandler.SchemeName, _ => { });
         services.AddAuthorization();

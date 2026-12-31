@@ -261,11 +261,26 @@ folder containing `FastStash_MudBlazor.exe` from a FastStash_Sharp build that su
 serves it through its signed-in proxy. Its settings stay in the installation folder,
 so each managed instance needs its own folder.
 
-Optionally link a configured Stash instance. FastStash then uses that instance instead
-of its saved Stash URL, and media and links from a managed Stash also go through the
-proxy. FastStash does not send a Stash API key. Without a link, the browser loads media
-directly from the saved Stash URL. The **Open OCR Editor** link always opens the URL
-configured in FastStash directly. For **External**, enter the running app's URL.
+PSM can configure these connections for a managed instance. They are applied when
+FastStash starts, shown as read-only in its settings, and never written to its files:
+
+- **Stash instance:** used instead of the saved Stash URL. Media and links from a
+  managed Stash also go through the proxy. FastStash does not send a Stash API key.
+- **OCR Editor:** where **Open OCR Editor** leads. **Automatic** uses the first OCR
+  Editor configured in PSM, preferring a managed one.
+- **LLM model:** a public model alias from **LLM / AI**. FastStash calls the common
+  inference endpoint with a private key that changes on every PSM start. Vision,
+  temperature, token limit, and prompts remain FastStash settings.
+
+Anything not connected uses the setting saved in FastStash. For **External**, enter the
+running app's URL; PSM cannot configure its connections.
+
+### OCR Editor
+
+The OCR Editor edits OCR text and boxes on images, videos, and comic archives. For
+**Managed**, select a published folder containing `OCR_Editor_Standalone.exe` from a
+build that supports `PSM_PATH_BASE`, and choose a port (`5045` by default). It opens
+files by path on the server, so keep an external instance on a trusted network.
 
 ## Comic Companion
 

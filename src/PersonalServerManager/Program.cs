@@ -128,12 +128,16 @@ builder.Services.AddHttpClient<IRandomPlotClient, RandomPlotClient>(client => cl
 builder.Services.AddSingleton<ICwsInstanceStore>(_ => new JsonCwsInstanceStore(Path.Combine(dataDirectory, "cws-instances.json")));
 builder.Services.AddHttpClient<ICwsClient, CwsClient>(client => client.Timeout = TimeSpan.FromSeconds(15))
     .ConfigurePrimaryHttpMessageHandler(PreviewService.CreateHttpHandler);
-builder.Services.AddSingleton<IFastStashInstanceStore>(_ => new JsonFastStashInstanceStore(Path.Combine(dataDirectory, "faststash-instances.json")));
+var toolsPath = Path.Combine(dataDirectory, "tool-instances.json");
+var previousToolsPath = Path.Combine(dataDirectory, "faststash-instances.json");
+if (!File.Exists(toolsPath) && File.Exists(previousToolsPath)) File.Copy(previousToolsPath, toolsPath);
+builder.Services.AddSingleton<IToolInstanceStore>(_ => new JsonToolInstanceStore(toolsPath));
 builder.Services.AddSingleton(services => new ManagedBackendService(
     services.GetRequiredService<IStashInstanceStore>(), services.GetRequiredService<IHydrusInstanceStore>(),
     services.GetRequiredService<ILogger<ManagedBackendService>>(), services.GetRequiredService<ISwarmUIInstanceStore>(),
     randomPlotStore: services.GetRequiredService<IRandomPlotInstanceStore>(), randomPlotDataRoot: Path.Combine(dataDirectory, "randomplot"),
-    cwsStore: services.GetRequiredService<ICwsInstanceStore>(), fastStashStore: services.GetRequiredService<IFastStashInstanceStore>()));
+    cwsStore: services.GetRequiredService<ICwsInstanceStore>(), toolStore: services.GetRequiredService<IToolInstanceStore>(),
+    llmStore: services.GetRequiredService<ILlmConfigurationStore>(), toolLlmAccess: services.GetRequiredService<ToolLlmAccess>()));
 builder.Services.AddHostedService(services => services.GetRequiredService<ManagedBackendService>());
 builder.Services.AddComicCompanion(dataDirectory);
 builder.Services.AddHttpClient<ComicCompanionClient>(client => client.Timeout = TimeSpan.FromSeconds(8))

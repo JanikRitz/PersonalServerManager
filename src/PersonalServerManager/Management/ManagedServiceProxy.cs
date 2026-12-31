@@ -67,11 +67,11 @@ public static class ManagedServiceProxy
                 if (instance is not null)
                     upstream = new Uri($"http://127.0.0.1:{instance.WebUiUrl.Port}/");
             }
-            else if (provider == "faststash")
+            else if (ToolDefinition.All.FirstOrDefault(item => item.Route == provider) is { } tool)
             {
-                var store = services.GetService<IFastStashInstanceStore>();
+                var store = services.GetService<IToolInstanceStore>();
                 var instance = store is null ? null : (await store.GetAllAsync(context.RequestAborted))
-                    .FirstOrDefault(item => item.Id == instanceId && item.IsManaged);
+                    .FirstOrDefault(item => item.Id == instanceId && item.Kind == tool.Kind && item.IsManaged);
                 if (instance is not null && instance.Port is >= 1 and <= 65535)
                     upstream = new Uri($"http://127.0.0.1:{instance.Port}/");
             }
@@ -84,7 +84,7 @@ public static class ManagedServiceProxy
 
             await forwarder.SendAsync(context, upstream.GetLeftPart(UriPartial.Authority), Client,
                 new ForwarderRequestConfig { ActivityTimeout = TimeSpan.FromMinutes(10) },
-                new ManagedTransformer(prefix, provider == "stash", provider is "randomplot" or "cws" or "faststash", authorization));
+                new ManagedTransformer(prefix, provider == "stash", provider is "randomplot" or "cws" || ToolDefinition.All.Any(item => item.Route == provider), authorization));
         }).RequireAuthorization();
     }
 

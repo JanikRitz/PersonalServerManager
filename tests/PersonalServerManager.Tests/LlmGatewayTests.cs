@@ -60,6 +60,12 @@ public sealed class LlmGatewayTests
         using var revoked = await http.GetAsync("/api/llm/v1/models");
         Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
         Assert.Null(store.Config.ApiKeyHash);
+
+        var tools = app.Services.GetRequiredService<ToolLlmAccess>();
+        Assert.Equal(new Uri(http.BaseAddress!, "/api/llm/v1").AbsoluteUri, await tools.GetBaseUrlAsync(CancellationToken.None));
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tools.Key);
+        using var tool = await http.GetAsync("/api/llm/v1/models");
+        Assert.Equal(HttpStatusCode.OK, tool.StatusCode);
     }
 
     [Fact]

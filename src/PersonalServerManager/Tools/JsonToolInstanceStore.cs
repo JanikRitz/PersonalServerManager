@@ -1,46 +1,51 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using PersonalServerManager.Management;
 
 namespace PersonalServerManager.Tools;
 
-public sealed class JsonFastStashInstanceStore(string filePath) : IFastStashInstanceStore
+public sealed class JsonToolInstanceStore(string filePath) : IToolInstanceStore
 {
-    private const string InvalidFileMessage = "The FastStash configuration file is invalid. It was left untouched.";
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private const string InvalidFileMessage = "The tool configuration file is invalid. It was left untouched.";
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+    };
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public async Task<IReadOnlyList<FastStashInstance>> GetAllAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<ToolInstance>> GetAllAsync(CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken);
         try
         {
             var stored = await ReadAsync(cancellationToken);
-            return stored.OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+            return stored.OrderBy(item => item.Kind).ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         }
         finally { _gate.Release(); }
     }
 
-    public Task SaveAsync(FastStashInstance instance, CancellationToken cancellationToken = default) =>
+    public Task SaveAsync(ToolInstance instance, CancellationToken cancellationToken = default) =>
         SaveCoreAsync(instance, false, cancellationToken);
 
-    public Task UpdateAsync(FastStashInstance instance, CancellationToken cancellationToken = default) =>
+    public Task UpdateAsync(ToolInstance instance, CancellationToken cancellationToken = default) =>
         SaveCoreAsync(instance, true, cancellationToken);
 
-    private async Task SaveCoreAsync(FastStashInstance instance, bool requireExisting, CancellationToken cancellationToken)
+    private async Task SaveCoreAsync(ToolInstance instance, bool requireExisting, CancellationToken cancellationToken)
     {
         var normalized = Normalize(instance);
-        ManagedBackendService.ValidateFastStashInstance(normalized);
+        ManagedBackendService.ValidateToolInstance(normalized);
         await _gate.WaitAsync(cancellationToken);
         try
         {
             var stored = await ReadAsync(cancellationToken);
             var existing = stored.FindIndex(item => item.Id == normalized.Id);
             if (requireExisting && existing < 0)
-                throw new InvalidDataException("The FastStash instance no longer exists.");
-            // FastStash keeps its settings in the installation folder, and starting an instance stops any process from it.
-            if (normalized.IsManaged && stored.Any(item => item.Id != normalized.Id && item.IsManaged &&
+                throw new InvalidDataException($"The {normalized.Definition.Name} instance no longer exists.");
+            // Starting an instance stops any process from its folder, so two instances cannot share one.
+            if (normalized.IsManaged && stored.Any(item => item.Id != normalized.Id && item.IsManaged && item.Kind == normalized.Kind &&
                 string.Equals(FolderKey(item), FolderKey(normalized), StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidDataException("Another managed FastStash instance already uses this installation folder.");
+                throw new InvalidDataException($"Another managed {normalized.Definition.Name} instance already uses this installation folder.");
             if (existing < 0) stored.Add(normalized);
             else stored[existing] = normalized;
             await WriteAsync(stored, cancellationToken);
@@ -60,35 +65,41 @@ public sealed class JsonFastStashInstanceStore(string filePath) : IFastStashInst
         finally { _gate.Release(); }
     }
 
-    private static string FolderKey(FastStashInstance instance) =>
+    private static string FolderKey(ToolInstance instance) =>
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(instance.InstallationFolder!));
 
-    private static FastStashInstance Normalize(FastStashInstance instance)
+    private static ToolInstance Normalize(ToolInstance instance)
     {
+        if (!Enum.IsDefined(instance.Kind))
+            throw new InvalidDataException("Unknown tool type.");
+        var name = instance.Definition.Name;
         if (string.IsNullOrWhiteSpace(instance.Name) || instance.Name.Trim().Length > 60)
-            throw new InvalidDataException("Enter a FastStash instance name of up to 60 characters.");
+            throw new InvalidDataException($"Enter a {name} instance name of up to 60 characters.");
         var url = instance.BaseUrl;
         if (url is null || !url.IsAbsoluteUri || url.Scheme is not ("http" or "https") ||
             url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0)
-            throw new InvalidDataException("The FastStash URL must be an HTTP(S) URL without credentials, query, or fragment.");
+            throw new InvalidDataException($"The {name} URL must be an HTTP(S) URL without credentials, query, or fragment.");
 
+        var connects = instance.IsManaged && instance.Kind == ToolKind.FastStash;
         return instance with
         {
             Name = instance.Name.Trim(),
             BaseUrl = new Uri(url.AbsoluteUri.TrimEnd('/') + "/"),
             InstallationFolder = instance.IsManaged ? instance.InstallationFolder!.Trim() : null,
             StartWithApp = instance.IsManaged && instance.StartWithApp,
-            StashInstanceId = instance.IsManaged ? instance.StashInstanceId : null
+            StashInstanceId = connects ? instance.StashInstanceId : null,
+            OcrEditorId = connects && !instance.AutomaticOcrEditor ? instance.OcrEditorId : null,
+            LlmAlias = connects && !string.IsNullOrWhiteSpace(instance.LlmAlias) ? instance.LlmAlias : null
         };
     }
 
-    private async Task<List<FastStashInstance>> ReadAsync(CancellationToken cancellationToken)
+    private async Task<List<ToolInstance>> ReadAsync(CancellationToken cancellationToken)
     {
         if (!File.Exists(filePath)) return [];
         try
         {
             await using var stream = File.OpenRead(filePath);
-            var stored = await JsonSerializer.DeserializeAsync<List<FastStashInstance>>(stream, JsonOptions, cancellationToken)
+            var stored = await JsonSerializer.DeserializeAsync<List<ToolInstance>>(stream, JsonOptions, cancellationToken)
                 ?? throw new InvalidDataException(InvalidFileMessage);
             // Managed folder checks run on save and start so a moved installation does not hide every instance.
             for (var index = 0; index < stored.Count; index++)
@@ -103,7 +114,7 @@ public sealed class JsonFastStashInstanceStore(string filePath) : IFastStashInst
         }
     }
 
-    private async Task WriteAsync(List<FastStashInstance> stored, CancellationToken cancellationToken)
+    private async Task WriteAsync(List<ToolInstance> stored, CancellationToken cancellationToken)
     {
         var fullPath = Path.GetFullPath(filePath);
         var directory = Path.GetDirectoryName(fullPath)!;

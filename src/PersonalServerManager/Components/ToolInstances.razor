@@ -1,0 +1,256 @@
+@using PersonalServerManager.Llm
+@using PersonalServerManager.Management
+@using PersonalServerManager.Stash
+@using PersonalServerManager.Tools
+@implements IDisposable
+@inject IToolInstanceStore Store
+@inject ILlmConfigurationStore LlmStore
+@inject ManagedBackendService ManagedBackends
+@inject IJSRuntime JavaScript
+
+<section class="backend-group tool-instances" aria-labelledby="@FieldId("heading")">
+    <div class="section-heading">
+        <h3 id="@FieldId("heading")">@Definition.Name</h3>
+        <button class="icon-action" type="button" title="Add @Definition.Name instance" aria-label="Add @Definition.Name instance" disabled="@_busy" @onclick="() => OpenEditorAsync(null)"><MudIcon Icon="@Icons.Material.Filled.Add" /></button>
+    </div>
+    @if (_error is not null) { <p role="alert">@_error</p> }
+    @if (!Instances.Any()) { <p class="empty-message">No @Definition.Name instances configured.</p> }
+    <ul class="instance-list" aria-label="@Definition.Name instances">
+        @foreach (var instance in Instances)
+        {
+            var running = instance.IsManaged && ManagedBackends.GetStatus(instance.Id).IsRunning;
+            <li @key="instance.Id">
+                <BackendInstanceRow Name="@instance.Name" Type="@(instance.IsManaged ? "Managed" : "External")" Status="@(instance.IsManaged ? (running ? "Running" : "Stopped") : "External")" StatusClass="@(instance.IsManaged ? (running ? "online" : "offline") : "unknown")"
+                    Selected="@Selection.IsSelected("Tool", instance.Id)" OnSelect='() => Selection.Select("Tool", instance.Id)'>
+                    <Actions>
+                        @if (instance.IsManaged) { <ManagedBackendControls InstanceId="@instance.Id" InstanceName="@instance.Name" Compact="true" Disabled="@(_busy || _editing)" /> }
+                    </Actions>
+                </BackendInstanceRow>
+            </li>
+        }
+    </ul>
+</section>
+
+@if (Instances.FirstOrDefault(instance => Selection.IsSelected("Tool", instance.Id)) is { } selected)
+{
+    <section class="backend-details tool-details" aria-label="@($"{Definition.Name} details for {selected.Name}")">
+        <h3>@selected.Name</h3>
+        <dl>
+            <dt>Mode</dt><dd>@(selected.IsManaged ? "Managed" : "External")</dd>
+            <dt>URL</dt><dd>@selected.BaseUrl.AbsoluteUri</dd>
+            @if (selected.IsManaged) { <dt>Installation</dt><dd>@selected.InstallationFolder</dd> }
+            @if (selected.IsManaged && IsFastStash)
+            {
+                <dt>Stash</dt><dd>@StashName(selected.StashInstanceId)</dd>
+                <dt>OCR Editor</dt><dd>@OcrEditorName(selected)</dd>
+                <dt>LLM</dt><dd>@(selected.LlmAlias ?? SavedSetting)</dd>
+            }
+        </dl>
+        @if (selected.IsManaged && IsFastStash) { <p class="config-note">Connections are applied when FastStash starts.</p> }
+        @if (selected.IsManaged)
+        {
+            <ManagedBackendControls @key="selected.Id" InstanceId="@selected.Id" SettingsOnly="true" Disabled="@(_busy || _editing)" StartWithApp="@selected.StartWithApp" StartWithAppChanged="enabled => SaveAutostartAsync(selected, enabled)" />
+        }
+        <div class="detail-actions">
+            <a href="@selected.BrowserUrl" target="_blank" rel="noopener noreferrer" aria-label="@($"Open {Definition.Name} {selected.Name}")"><MudIcon Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small" /> Open</a>
+            <button type="button" disabled="@_busy" @onclick="() => OpenEditorAsync(selected)"><MudIcon Icon="@Icons.Material.Filled.Edit" Size="Size.Small" /> Edit</button>
+            <button type="button" disabled="@_busy" @onclick="() => RemoveAsync(selected)"><MudIcon Icon="@Icons.Material.Filled.DeleteOutline" Size="Size.Small" /> Remove</button>
+        </div>
+    </section>
+}
+
+@if (_editing)
+{
+    <div class="editor-backdrop" role="presentation" @onclick="CloseEditor" @onkeydown="HandleEditorKey">
+        <section class="editor-panel" role="dialog" aria-modal="true" aria-labelledby="@FieldId("editor-title")" @onclick:stopPropagation="true">
+            <MudFocusTrap>
+                <div class="editor-heading"><h3 id="@FieldId("editor-title")">@(_editingId is null ? "Add" : "Edit") @Definition.Name</h3><button class="icon-action" type="button" title="Close editor" aria-label="Close @Definition.Name editor" disabled="@_busy" @onclick="CloseEditor"><MudIcon Icon="@Icons.Material.Filled.Close" /></button></div>
+                @if (_editorError is not null) { <p role="alert">@_editorError</p> }
+                <form @onsubmit="SaveAsync" @onsubmit:preventDefault="true">
+                    <fieldset disabled="@_busy">
+                        <label>Instance name<input @bind="_name" maxlength="60" required autofocus /></label>
+                        <div class="mode-selector" role="radiogroup" aria-label="@Definition.Name mode">
+                            <label><input type="radio" name="@FieldId("mode")" checked="@(!_managed)" @onchange="() => _managed = false" /> External</label>
+                            <label><input type="radio" name="@FieldId("mode")" checked="@_managed" @onchange="() => _managed = true" /> Managed</label>
+                        </div>
+                        @if (_managed)
+                        {
+                            <label>Installation folder<input @bind="_folder" required placeholder="@Definition.ExampleFolder" aria-describedby="@FieldId("folder-help")" /></label>
+                            <small id="@FieldId("folder-help")">PSM runs @Definition.ExecutableName from this folder. Each managed instance needs its own folder.</small>
+                            <label>Port<input type="number" @bind="_port" min="1" max="65535" required /></label>
+                            @if (IsFastStash)
+                            {
+                                <label>Stash instance
+                                    <select @bind="_stashId" aria-describedby="@FieldId("stash-help")">
+                                        <option value="">@SavedSetting</option>
+                                        @foreach (var stash in StashInstances) { <option value="@stash.Id">@stash.Name</option> }
+                                    </select>
+                                </label>
+                                <small id="@FieldId("stash-help")">Media and links from a managed Stash instance also open through this manager.</small>
+                                <label>OCR Editor
+                                    <select @bind="_ocrEditor" aria-describedby="@FieldId("ocr-help")">
+                                        <option value="@AutomaticOption">Automatic</option>
+                                        <option value="">@SavedSetting</option>
+                                        @foreach (var editor in Tools.Where(item => item.Kind == ToolKind.OcrEditor)) { <option value="@editor.Id">@editor.Name</option> }
+                                    </select>
+                                </label>
+                                <small id="@FieldId("ocr-help")">Automatic uses the first OCR Editor configured here, preferring a managed one.</small>
+                                <label>LLM model
+                                    <select @bind="_llmAlias" aria-describedby="@FieldId("llm-help")">
+                                        <option value="">@SavedSetting</option>
+                                        @foreach (var alias in _llmAliases) { <option value="@alias">@alias</option> }
+                                    </select>
+                                </label>
+                                <small id="@FieldId("llm-help")">Model aliases come from LLM / AI. Requests do not start a stopped server. Vision, temperature and prompts stay in FastStash.</small>
+                            }
+                            <label class="checkbox"><input type="checkbox" @bind="_autostart" /> Start with Personal Server Manager</label>
+                        }
+                        else
+                        {
+                            <label>URL<input type="url" @bind="_url" required spellcheck="false" placeholder="@DefaultUrl" aria-describedby="@FieldId("url-help")" /></label>
+                            <small id="@FieldId("url-help")">Use HTTP or HTTPS without credentials, a query, or a fragment.</small>
+                        }
+                        <div class="editor-actions"><button class="cancel-button" type="button" @onclick="CloseEditor">Cancel</button><button class="save-button" type="submit">@(_busy ? "Saving..." : "Save instance")</button></div>
+                    </fieldset>
+                </form>
+            </MudFocusTrap>
+        </section>
+    </div>
+}
+
+@code {
+    private const string SavedSetting = "Use the setting saved in FastStash";
+    private const string AutomaticOption = "automatic";
+
+    [CascadingParameter] public BackendSelection Selection { get; set; } = null!;
+    [Parameter, EditorRequired] public ToolDefinition Definition { get; set; } = null!;
+    [Parameter] public IReadOnlyList<ToolInstance> Tools { get; set; } = [];
+    [Parameter] public IReadOnlyList<StashInstance> StashInstances { get; set; } = [];
+    [Parameter] public EventCallback Changed { get; set; }
+
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<string> _llmAliases = [];
+    private bool _busy, _editing, _managed, _autostart, _disposed;
+    private Guid? _editingId;
+    private string _name = "", _folder = "", _url = "", _stashId = "", _ocrEditor = AutomaticOption, _llmAlias = "";
+    private int _port;
+    private string? _error, _editorError;
+
+    private bool IsFastStash => Definition.Kind == ToolKind.FastStash;
+    private IEnumerable<ToolInstance> Instances => Tools.Where(item => item.Kind == Definition.Kind);
+    private string DefaultUrl => $"http://localhost:{Definition.DefaultPort}/";
+    private string FieldId(string name) => $"{Definition.Route}-{name}";
+
+    protected override void OnInitialized() => Selection.Changed += SelectionChanged;
+
+    private void SelectionChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private string StashName(Guid? id) => id is null
+        ? SavedSetting
+        : StashInstances.FirstOrDefault(item => item.Id == id)?.Name ?? "Linked instance no longer exists";
+
+    private string OcrEditorName(ToolInstance instance)
+    {
+        var editor = instance.FindOcrEditor(Tools);
+        if (instance.AutomaticOcrEditor) return editor is null ? $"Automatic (none configured: {SavedSetting.ToLowerInvariant()})" : $"Automatic ({editor.Name})";
+        return editor?.Name ?? (instance.OcrEditorId is null ? SavedSetting : "Linked instance no longer exists");
+    }
+
+    private async Task OpenEditorAsync(ToolInstance? instance)
+    {
+        if (instance is not null && ManagedBackends.GetStatus(instance.Id).IsRunning)
+        { _error = $"Stop {Definition.Name} before editing its configuration."; return; }
+        _error = _editorError = null;
+        if (IsFastStash)
+        {
+            try { _llmAliases = (await LlmStore.GetAsync(_lifetime.Token)).Aliases.Select(alias => alias.Name).ToArray(); }
+            catch (OperationCanceledException) when (_disposed) { return; }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
+            { _error = "LLM model aliases could not be loaded, so FastStash cannot be edited now."; return; }
+        }
+        _editingId = instance?.Id;
+        _name = instance?.Name ?? "";
+        _managed = instance?.IsManaged ?? false;
+        _folder = instance?.InstallationFolder ?? "";
+        _port = instance is { IsManaged: true } ? instance.Port : Definition.DefaultPort;
+        _url = instance is { IsManaged: false } ? instance.BaseUrl.AbsoluteUri : DefaultUrl;
+        _autostart = instance?.StartWithApp ?? false;
+        _stashId = StashInstances.FirstOrDefault(item => item.Id == instance?.StashInstanceId)?.Id.ToString() ?? "";
+        _ocrEditor = instance is null or { AutomaticOcrEditor: true } ? AutomaticOption : instance.FindOcrEditor(Tools)?.Id.ToString() ?? "";
+        _llmAlias = _llmAliases.FirstOrDefault(alias => alias == instance?.LlmAlias) ?? "";
+        _editing = true;
+    }
+
+    private void CloseEditor() { if (!_busy) _editing = false; }
+    private void HandleEditorKey(KeyboardEventArgs args) { if (args.Key == "Escape") CloseEditor(); }
+
+    private async Task SaveAsync()
+    {
+        if (_busy) return;
+        if (_managed && string.IsNullOrWhiteSpace(_folder))
+        { _editorError = "Enter an installation folder."; return; }
+        if (!Uri.TryCreate(_managed ? $"http://127.0.0.1:{_port}/" : _url.Trim(), UriKind.Absolute, out var url))
+        { _editorError = _managed ? "Port must be between 1 and 65535." : "Enter a valid HTTP or HTTPS URL without credentials, a query, or a fragment."; return; }
+        _busy = true;
+        try
+        {
+            var instance = new ToolInstance(_editingId ?? Guid.NewGuid(), Definition.Kind, _name, url, _managed ? _folder : null, _port, _autostart)
+            {
+                Icon = Tools.FirstOrDefault(item => item.Id == _editingId)?.Icon,
+                StashInstanceId = Guid.TryParse(_stashId, out var stashId) ? stashId : null,
+                AutomaticOcrEditor = _ocrEditor == AutomaticOption,
+                OcrEditorId = Guid.TryParse(_ocrEditor, out var editorId) ? editorId : null,
+                LlmAlias = _llmAlias
+            };
+            if (_editingId is null) await Store.SaveAsync(instance, _lifetime.Token);
+            else await ManagedBackends.UpdateInstanceAsync(instance, _lifetime.Token);
+            _editing = false;
+            await Changed.InvokeAsync();
+        }
+        catch (InvalidDataException exception) { _editorError = exception.Message; }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        { _editorError = "Could not save this instance. Check configuration file access."; }
+        finally { _busy = false; }
+    }
+
+    private async Task SaveAutostartAsync(ToolInstance instance, bool enabled)
+    {
+        try
+        {
+            await Store.UpdateAsync(instance with { StartWithApp = enabled }, _lifetime.Token);
+            if (!_disposed) await Changed.InvokeAsync();
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            if (!_disposed) _error = "Could not save the autostart setting.";
+        }
+    }
+
+    private async Task RemoveAsync(ToolInstance instance)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            var confirmation = instance.IsManaged
+                ? $"Remove {instance.Name}? Its PSM-managed process will be stopped. Local files and settings will be kept."
+                : $"Remove {instance.Name}? The external {Definition.Name} app will keep running.";
+            if (!await JavaScript.InvokeAsync<bool>("confirm", _lifetime.Token, confirmation)) return;
+            await ManagedBackends.RemoveInstanceAsync("Tool", instance.Id, _lifetime.Token);
+            Selection.Clear("Tool", instance.Id);
+            await Changed.InvokeAsync();
+        }
+        catch (InvalidDataException exception) { _error = exception.Message; }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JSException)
+        { _error = "Could not remove this instance."; }
+        finally { _busy = false; }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Selection.Changed -= SelectionChanged;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

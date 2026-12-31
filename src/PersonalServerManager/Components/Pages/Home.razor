@@ -19,7 +19,7 @@
 @inject ISwarmUIInstanceStore SwarmStore
 @inject IRandomPlotInstanceStore RandomPlotStore
 @inject ICwsInstanceStore CwsStore
-@inject IFastStashInstanceStore FastStashStore
+@inject IToolInstanceStore ToolStore
 @inject ManagedCalibreServer Calibre
 @inject NavigationManager Navigation
 
@@ -110,16 +110,16 @@
                         }
                     </nav>
                 }
-                @if (_fastStashInstances.Count > 0)
+                @if (_tools.Count > 0)
                 {
                     <section class="tool-shortcuts" aria-labelledby="tools-heading">
                         <h2 id="tools-heading">Tools</h2>
                         <nav class="source-shortcuts" aria-label="Open tools">
-                            @foreach (var instance in _fastStashInstances)
+                            @foreach (var instance in _tools)
                             {
-                                var label = $"Open FastStash: {instance.Name}";
+                                var label = $"Open {instance.Definition.Name}: {instance.Name}";
                                 <a class="source-tile" href="@instance.BrowserUrl" target="_blank" rel="noopener noreferrer" aria-label="@label">
-                                    <SourceIconView Custom="@instance.Icon" DefaultIcon="/icons/faststash.ico" />
+                                    <SourceIconView Custom="@instance.Icon" DefaultIcon="@instance.Definition.Icon" />
                                     <span class="source-tile-name" title="@instance.Name">@instance.Name</span>
                                 </a>
                             }
@@ -346,7 +346,7 @@
     private IReadOnlyList<SwarmUIInstance> _swarmInstances = [];
     private IReadOnlyList<RandomPlotInstance> _randomPlotInstances = [];
     private IReadOnlyList<CwsInstance> _cwsInstances = [];
-    private IReadOnlyList<FastStashInstance> _fastStashInstances = [];
+    private IReadOnlyList<ToolInstance> _tools = [];
     private IReadOnlyList<ComicCompanionSettings> _comicCompanions = [];
     private IReadOnlyList<LibraryGroup> _groups = [];
     private IReadOnlyList<LibraryGroup>? _expandedGroups;
@@ -425,7 +425,7 @@
             _randomPlotInstances = await RandomPlotStore.GetAllAsync(_lifetime.Token);
             _cwsInstances = await CwsStore.GetAllAsync(_lifetime.Token);
             _comicCompanions = await ComicCompanion.GetAllAsync(_lifetime.Token);
-            _fastStashInstances = await FastStashStore.GetAllAsync(_lifetime.Token);
+            _tools = await ToolStore.GetAllAsync(_lifetime.Token);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UriFormatException or System.Security.Cryptography.CryptographicException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
